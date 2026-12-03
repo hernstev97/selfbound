@@ -121,6 +121,38 @@ export async function getDecisionDoc(ctx: QueryCtx, id: Id<'decisions'>): Promis
 
 // ---------------------------------------------------------------- Read
 
+function queryDecisions(
+  ctx: QueryCtx,
+  args: {
+    teamId?: Id<'teams'>;
+    status?: DecisionStatus;
+    projectId?: Id<'projects'>;
+    issueId?: Id<'issues'>;
+  },
+) {
+  let q = args.issueId
+    ? ctx.db.query('decisions').withIndex('by_issue', (i) => i.eq('issueId', args.issueId)).order('desc')
+    : args.projectId && args.status
+      ? ctx.db.query('decisions').withIndex('by_project_status', (i) => i.eq('projectId', args.projectId).eq('status', args.status!)).order('desc')
+      : args.projectId
+        ? ctx.db.query('decisions').withIndex('by_project', (i) => i.eq('projectId', args.projectId)).order('desc')
+        : args.teamId && args.status
+          ? ctx.db.query('decisions').withIndex('by_team_status', (i) => i.eq('teamId', args.teamId!).eq('status', args.status!)).order('desc')
+          : args.teamId
+            ? ctx.db.query('decisions').withIndex('by_team', (i) => i.eq('teamId', args.teamId!)).order('desc')
+            : args.status
+              ? ctx.db.query('decisions').withIndex('by_status', (i) => i.eq('status', args.status!)).order('desc')
+              : ctx.db.query('decisions').withIndex('by_updated').order('desc');
+  if (args.issueId) {
+    if (args.teamId) q = q.filter((f) => f.eq(f.field('teamId'), args.teamId));
+    if (args.projectId) q = q.filter((f) => f.eq(f.field('projectId'), args.projectId));
+    if (args.status) q = q.filter((f) => f.eq(f.field('status'), args.status));
+  } else if (args.projectId && args.teamId) {
+    q = q.filter((f) => f.eq(f.field('teamId'), args.teamId));
+  }
+  return q;
+}
+
 export async function listDecisions(
   ctx: QueryCtx,
   args: {
@@ -132,45 +164,24 @@ export async function listDecisions(
   },
 ) {
   const limit = Math.max(1, Math.min(DECISION_LIMITS.listMax, Math.floor(args.limit ?? DECISION_LIMITS.listMax)));
-  let rows: Doc<'decisions'>[];
-  if (args.issueId) {
-    rows = await ctx.db
-      .query('decisions')
-      .withIndex('by_issue', (q) => q.eq('issueId', args.issueId))
-      .take(DECISION_LIMITS.listMax);
-  } else if (args.teamId && args.status) {
-    rows = await ctx.db
-      .query('decisions')
-      .withIndex('by_team_status', (q) => q.eq('teamId', args.teamId!).eq('status', args.status!))
-      .order('desc')
-      .take(DECISION_LIMITS.listMax);
-  } else if (args.teamId) {
-    rows = await ctx.db
-      .query('decisions')
-      .withIndex('by_team', (q) => q.eq('teamId', args.teamId!))
-      .order('desc')
-      .take(DECISION_LIMITS.listMax);
-  } else if (args.projectId) {
-    rows = await ctx.db
-      .query('decisions')
-      .withIndex('by_project', (q) => q.eq('projectId', args.projectId))
-      .take(DECISION_LIMITS.listMax);
+  const rows = await queryDecisions(ctx, args).take(limit + 1);
+  const more = rows.length > limit;
+  const page = more ? rows.slice(0, limit) : rows;
+
+  let openCount: number;
+  let openCountCapped = false;
+  if (args.status === 'decided' || args.status === 'dismissed') {
+    openCount = 0;
+  } else if (args.status === 'open' && !more) {
+    openCount = page.length;
+  } else if (!more && args.status === undefined) {
+    openCount = page.filter((d) => d.status === 'open').length;
   } else {
-    rows = await ctx.db.query('decisions').order('desc').take(DECISION_LIMITS.listMax);
+    const openRows = await queryDecisions(ctx, { ...args, status: 'open' }).take(DECISION_LIMITS.listMax + 1);
+    openCountCapped = openRows.length > DECISION_LIMITS.listMax;
+    openCount = openCountCapped ? DECISION_LIMITS.listMax : openRows.length;
   }
 
-  const filtered = rows
-    .filter(
-      (d) =>
-        (!args.teamId || d.teamId === args.teamId) &&
-        (!args.status || d.status === args.status) &&
-        (!args.projectId || d.projectId === args.projectId) &&
-        (!args.issueId || d.issueId === args.issueId),
-    )
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-
-  const openCount = filtered.filter((d) => d.status === 'open').length;
-  const page = filtered.slice(0, limit);
   const identifierOf = teamKeys(ctx);
   const enriched = await Promise.all(
     page.map(async (d) => {
@@ -182,10 +193,14 @@ export async function listDecisions(
       };
     }),
   );
-  return { decisions: enriched, openCount, more: filtered.length > limit };
+  return { decisions: enriched, openCount, ...(openCountCapped ? { openCountCapped: true } : {}), more };
 }
 
-/** Open decisions count per enabled team (for the sidebar badge, started when idle). */
+/**
+ * Open decisions count per enabled team (for the sidebar badge, started when idle).
+ * Returns exact counts up to `DECISION_LIMITS.listMax` and `DECISION_LIMITS.listMax + 1` when
+ * more open decisions exist, so the UI shows `500+` rather than an understated exact total.
+ */
 export async function openDecisionCounts(ctx: QueryCtx): Promise<Record<string, number>> {
   const teams = (await ctx.db.query('teams').take(500)).filter((t) => t.decisions === true);
   const counts: Record<string, number> = {};
@@ -193,7 +208,7 @@ export async function openDecisionCounts(ctx: QueryCtx): Promise<Record<string, 
     const open = await ctx.db
       .query('decisions')
       .withIndex('by_team_status', (q) => q.eq('teamId', team._id).eq('status', 'open'))
-      .take(DECISION_LIMITS.listMax);
+      .take(DECISION_LIMITS.listMax + 1);
     if (open.length > 0) counts[team._id] = open.length;
   }
   return counts;

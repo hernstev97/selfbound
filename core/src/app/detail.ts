@@ -537,11 +537,16 @@ export class DetailController {
       return;
     }
     const id = s.id;
-    void this.loadBodyEdit().then((body) => {
-      const cur = this.state.get();
-      if (!cur || cur.id !== id || !cur.body || cur.pending) return;
-      body.start(cur.id, { markdown: cur.body.markdown, version: cur.body.version, by: cur.body.updatedBy });
-    });
+    void this.loadBodyEdit().then(
+      (body) => {
+        const cur = this.state.get();
+        if (!cur || cur.id !== id || !cur.body || cur.pending) return;
+        body.start(cur.id, { markdown: cur.body.markdown, version: cur.body.version, by: cur.body.updatedBy });
+      },
+      (error: unknown) => {
+        if (this.state.get()?.id === id) this.app.toasts.error(t('Editor not loaded'), error, () => this.startEdit());
+      },
+    );
   }
 
   input(text: string) {

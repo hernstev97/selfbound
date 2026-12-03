@@ -64,25 +64,48 @@ export function extractMarkdownImages(markdown: string): MarkdownImage[] {
   if (!markdown || !markdown.includes('![')) return [];
   const out: MarkdownImage[] = [];
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
-  let fence: string | null = null;
+  let fenceChar: '`' | '~' | null = null;
+  let fenceLen = 0;
   for (const line of lines) {
     const trimmed = line.trimStart();
-    if (fence) {
-      if (trimmed.startsWith(fence) && trimmed.slice(fence.length).trim() === '') fence = null;
+    if (fenceChar) {
+      let run = 0;
+      while (trimmed[run] === fenceChar) run++;
+      if (run >= fenceLen && trimmed.slice(run).trim() === '') {
+        fenceChar = null;
+        fenceLen = 0;
+      }
       continue;
     }
     const open = /^(`{3,}|~{3,})/.exec(trimmed);
     if (open) {
-      fence = open[1]!;
-      continue;
+      const marker = open[1]!;
+      if (!(marker[0] === '`' && trimmed.slice(marker.length).includes('`'))) {
+        fenceChar = marker[0] as '`' | '~';
+        fenceLen = marker.length;
+        continue;
+      }
     }
     let i = 0;
     while (i < line.length) {
       if (line[i] === '`') {
         let ticks = 1;
         while (line[i + ticks] === '`') ticks++;
-        const close = line.indexOf('`'.repeat(ticks), i + ticks);
-        i = close < 0 ? line.length : close + ticks;
+        // CommonMark inline code spans close on a run of the exact same backtick length.
+        let pos = i + ticks;
+        let close = -1;
+        while (pos < line.length) {
+          const next = line.indexOf('`', pos);
+          if (next < 0) break;
+          let len = 1;
+          while (line[next + len] === '`') len++;
+          if (len === ticks) {
+            close = next;
+            break;
+          }
+          pos = next + len;
+        }
+        i = close < 0 ? i + ticks : close + ticks;
         continue;
       }
       if (line[i] === '!' && line[i + 1] === '[') {

@@ -236,7 +236,7 @@
         {#if team.decisions}
           <a class={['nav-item', sb.active === `team:${team.key}:decisions` && 'active']} href={pagePath(tp.decisions)} onclick={(e) => go(e, tp.decisions)} data-flip="nav:{team.key}:decisions" data-testid="nav-team-{team.key}-decisions" title={tip(t('Decisions'), 'go.decisions')}>
             <span class="icon mi ui-decisions"></span><span class="label">{t('Decisions')}</span>
-            {#if team.openDecisions > 0}<span class="count" data-testid="nav-team-{team.key}-decisions-count">{team.openDecisions}</span>{/if}
+            {#if team.openDecisions > 0}<span class="count" data-testid="nav-team-{team.key}-decisions-count">{team.openDecisions > 500 ? '500+' : team.openDecisions}</span>{/if}
           </a>
         {/if}
         {#if team.wiki}

@@ -1,7 +1,7 @@
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import type { Actor } from '../lib/actor';
-import { invalid, notFound } from '../lib/errors';
+import { fail, invalid, notFound } from '../lib/errors';
 import { idempotent } from '../lib/idempotency';
 import { LIMITS } from '../shared/constants';
 import { formatReworkComment, TEST_LIMITS, type TestStep } from '../shared/review';
@@ -30,27 +30,31 @@ export interface TestPlanOut {
 function checkSteps(raw: TestStepInput[] | null | undefined): TestStep[] {
   if (!raw || raw.length === 0) return [];
   if (raw.length > TEST_LIMITS.stepsMax) invalid(`At most ${TEST_LIMITS.stepsMax} test steps per issue.`);
-  const seen = new Set<string>();
-  const out: TestStep[] = [];
-  for (let i = 0; i < raw.length; i++) {
-    const item = raw[i]!;
+  const normalized = raw.map((item, i) => {
     const rawText = typeof item === 'string' ? item : item.text;
     const text = rawText.replace(/\s+/g, ' ').trim();
     if (!text) invalid(`Test step ${i + 1} must not be empty.`);
     if (text.length > TEST_LIMITS.stepTextMax) {
       invalid(`Test step ${i + 1} is too long (at most ${TEST_LIMITS.stepTextMax} characters).`);
     }
-    let id = (typeof item === 'string' ? '' : (item.id ?? '')).replace(/\s+/g, ' ').trim();
-    if (!id) {
-      let n = i + 1;
-      while (seen.has(String(n))) n++;
-      id = String(n);
-    }
-    if (seen.has(id)) invalid(`Test step id "${id}" appears more than once.`);
-    seen.add(id);
-    out.push({ id, text, done: typeof item === 'string' ? false : item.done === true });
+    const id = (typeof item === 'string' ? '' : (item.id ?? '')).replace(/\s+/g, ' ').trim();
+    return { id, text, done: typeof item === 'string' ? false : item.done === true };
+  });
+  // Reserve explicit IDs first so generated numeric IDs never collide with caller-supplied ones.
+  const used = new Set<string>();
+  for (const step of normalized) {
+    if (!step.id) continue;
+    if (used.has(step.id)) invalid(`Test step id "${step.id}" appears more than once.`);
+    used.add(step.id);
   }
-  return out;
+  let next = 1;
+  return normalized.map((step) => {
+    if (step.id) return step;
+    while (used.has(String(next))) next++;
+    const id = String(next++);
+    used.add(id);
+    return { ...step, id };
+  });
 }
 
 function checkNotes(notes: string | null | undefined): string | undefined {
@@ -192,6 +196,9 @@ async function markInboxReviewed(ctx: MutationCtx, actor: Actor, issueId: Id<'is
 export async function approveIssue(ctx: MutationCtx, actor: Actor, args: { issueId: Id<'issues'>; requestId?: string }) {
   return await idempotent(ctx, actor, args.requestId, 'testing.approve', { ...args }, async () => {
     const issue = await getIssue(ctx, args.issueId);
+    if (issue.status !== 'in_review') {
+      fail('conflict', 'This issue is no longer in review.', { status: issue.status });
+    }
     const now = Date.now();
     await applyPatch(ctx, actor, issue._id, { status: 'done' }, undefined, now, args.requestId, { force: true });
     await markInboxReviewed(ctx, actor, issue._id, now, args.requestId);
@@ -210,6 +217,9 @@ export async function requestRework(
 ) {
   return await idempotent(ctx, actor, args.requestId, 'testing.requestRework', { ...args }, async () => {
     const issue = await getIssue(ctx, args.issueId);
+    if (issue.status !== 'in_review') {
+      fail('conflict', 'This issue is no longer in review.', { status: issue.status });
+    }
     const trimmed = args.note.trim();
     if (!trimmed) invalid('Describe what needs rework.');
     const body = formatReworkComment(trimmed);

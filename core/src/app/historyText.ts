@@ -136,9 +136,9 @@ export function historyText(h: Pick<HistoryDoc, 'field' | 'from' | 'to' | 'actor
       return typeof h.to === 'string' ? say(tc('you', 'set the cover image'), t('set the cover image')) : say(tc('you', 'removed the cover image'), t('removed the cover image'));
     // Testing protocol (SELF-117)
     case 'testSteps':
-      return Array.isArray(h.to) && h.to.length > 0 ? say(tc('you', 'updated the test steps'), t('updated the test steps')) : say(tc('you', 'cleared the test steps'), t('cleared the test steps'));
+      return typeof h.to === 'number' && h.to > 0 ? say(tc('you', 'updated the test steps'), t('updated the test steps')) : say(tc('you', 'cleared the test steps'), t('cleared the test steps'));
     case 'testingNotes':
-      return typeof h.to === 'string' ? say(tc('you', 'updated the testing notes'), t('updated the testing notes')) : say(tc('you', 'removed the testing notes'), t('removed the testing notes'));
+      return h.to != null && typeof h.to === 'object' ? say(tc('you', 'updated the testing notes'), t('updated the testing notes')) : say(tc('you', 'removed the testing notes'), t('removed the testing notes'));
     case 'deleted':
       return say(tc('you', 'moved it to the trash'), t('moved it to the trash'));
     case 'restored':

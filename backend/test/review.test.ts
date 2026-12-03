@@ -52,14 +52,22 @@ describe('shared/review', () => {
     const md = [
       'Before ![First](/img/abc123) and ![Second](https://example.com/a.png "title").',
       'Skip `![InlineCode](/img/skip1)` and ![Pending](#upload-1).',
+      'Unmatched ` backtick before ![AfterTick](/img/tick1).',
+      'Skip ``double ` ![SkipDouble](/img/skip3)`` end.',
       '```md',
       '![Fenced](/img/skip2)',
       '```',
+      '~~~',
+      '![TildeFenced](/img/skip4)',
+      '~~',
+      '![StillFenced](/img/skip5)',
+      '~~~~',
       'After ![Third](</img/def456>).',
     ].join('\n');
     expect(extractMarkdownImages(md)).toEqual([
       { src: '/img/abc123', alt: 'First' },
       { src: 'https://example.com/a.png', alt: 'Second' },
+      { src: '/img/tick1', alt: 'AfterTick' },
       { src: '/img/def456', alt: 'Third' },
     ]);
   });
@@ -109,6 +117,15 @@ describe('per-team acceptance feature toggles (UI + MCP)', () => {
     expect(testFail.error).toContain('knowledge-only');
 
     await expectCode(owner.mutation(api.teams.update, { teamId, testing: true }), 'invalid');
+
+    // Switching an existing team with testing=true to wiki='only' clears testing while keeping decisions.
+    const { teamId: emptyId } = await owner.mutation(api.teams.create, { key: 'CLN', name: 'Clean' });
+    await owner.mutation(api.teams.update, { teamId: emptyId, decisions: true, testing: true });
+    await owner.mutation(api.teams.update, { teamId: emptyId, wiki: 'only' });
+    const after = await t.run(async (ctx) => await ctx.db.get('teams', emptyId));
+    expect(after?.wiki).toBe('only');
+    expect(after?.decisions).toBe(true);
+    expect(after?.testing).toBeUndefined();
   });
 });
 
@@ -216,6 +233,51 @@ describe('decisions (UI ops + MCP)', () => {
     const fileAfter = await t.run(async (ctx) => await ctx.db.query('files').withIndex('by_token', (q) => q.eq('token', shot.token)).unique());
     expect(fileAfter?.deleteAfter).toBeDefined();
   });
+
+  test('list_decisions filters status and project via indexes before applying limits', async () => {
+    const { t, owner } = setup();
+    const f = await fixture(owner);
+    const call = await agentCall(t, owner);
+    await call('update_team_features', { team: 'ORB', decisions: true });
+    await call('update_team_features', { team: 'NOVA', decisions: true });
+
+    // Create an older open decision in ORB's project, followed by newer decided decisions in NOVA and ORB.
+    const openProj = await call('create_decision', {
+      requestId: 'dec-idx-open',
+      team: 'ORB',
+      project: 'Orbit · Search',
+      title: 'Older open decision in project',
+      options: [{ label: 'A' }, { label: 'B' }],
+    });
+    expect(openProj.ok, openProj.error).toBe(true);
+
+    for (let i = 0; i < 3; i++) {
+      const created = await call('create_decision', {
+        requestId: `dec-idx-decided-${i}`,
+        team: i === 0 ? 'ORB' : 'NOVA',
+        title: `Newer decided ${i}`,
+        options: [{ label: 'Yes' }],
+      });
+      expect(created.ok, created.error).toBe(true);
+      const resolved = await call('resolve_decision', { id: created.value.id, chosenOptionId: 'A' });
+      expect(resolved.ok, resolved.error).toBe(true);
+    }
+
+    // Status filter without team argument uses by_status index and still finds the older open decision under limit=1.
+    const openOnly = await call('list_decisions', { status: 'open', limit: 1 });
+    expect(openOnly.ok, openOnly.error).toBe(true);
+    expect(openOnly.value.openCount).toBe(1);
+    expect(openOnly.value.more).toBeUndefined();
+    expect(openOnly.value.decisions).toHaveLength(1);
+    expect(openOnly.value.decisions[0].id).toBe(openProj.value.id);
+
+    // Project filter with team uses by_project index and finds the project decision even with limit=1.
+    const byProject = await call('list_decisions', { team: 'ORB', project: 'Orbit · Search', limit: 1 });
+    expect(byProject.ok, byProject.error).toBe(true);
+    expect(byProject.value.decisions).toHaveLength(1);
+    expect(byProject.value.decisions[0].id).toBe(openProj.value.id);
+    expect(byProject.value.more).toBeUndefined();
+  });
 });
 
 describe('testing protocol (UI ops + MCP)', () => {
@@ -295,6 +357,33 @@ describe('testing protocol (UI ops + MCP)', () => {
     const approved = await owner.mutation(api.testing.approve, { issueId: secondId, requestId: 'tst-approve-0001' });
     expect(approved).toMatchObject({ issueId: secondId, status: 'done' });
     expect((await getIssue(t, secondId)).status).toBe('done');
+
+    // Concurrent verdict protection: verdicts on issues no longer in_review fail with conflict and no side effects.
+    const commentsBefore = (await call('get_issue', { identifier: 'ORB-2' })).value.comments.length;
+    await expectCode(owner.mutation(api.testing.requestRework, { issueId: secondId, note: 'Too late' }), 'conflict');
+    expect((await getIssue(t, secondId)).status).toBe('done');
+    expect((await call('get_issue', { identifier: 'ORB-2' })).value.comments.length).toBe(commentsBefore);
+    await expectCode(owner.mutation(api.testing.approve, { issueId: firstId }), 'conflict');
+    expect((await getIssue(t, firstId)).status).toBe('todo');
+
+    // Explicit step IDs are reserved before generated IDs (["First", { id: "1", text: "Second" }]).
+    const mixedSteps = await call('update_issue', {
+      identifier: 'ORB-1',
+      testSteps: ['First without id', { id: '1', text: 'Second with explicit 1' }],
+    });
+    expect(mixedSteps.ok, mixedSteps.error).toBe(true);
+    const gotMixed = await call('get_issue', { identifier: 'ORB-1' });
+    expect(gotMixed.value.testSteps).toEqual([
+      { id: '2', text: 'First without id', done: false },
+      { id: '1', text: 'Second with explicit 1', done: false },
+    ]);
+    // Duplicate explicit IDs are still rejected.
+    const dupSteps = await call('update_issue', {
+      identifier: 'ORB-1',
+      testSteps: [{ id: '1', text: 'A' }, { id: '1', text: 'B' }],
+    });
+    expect(dupSteps.ok).toBe(false);
+
     const openInbox2 = await t.run(async (ctx) =>
       await ctx.db.query('inboxEntries').withIndex('by_issue', (q) => q.eq('issueId', secondId)).collect(),
     );

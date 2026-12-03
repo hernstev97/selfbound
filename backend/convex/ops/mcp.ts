@@ -1046,7 +1046,7 @@ async function listDecisionsTool(ctx: QueryCtx, args: ToolArgs['list_decisions']
     }
   }
   const issueId = args.issue ? (await issueByIdentifier(ctx, args.issue))._id : undefined;
-  const { decisions, openCount, more } = await listDecisionsOp(ctx, {
+  const { decisions, openCount, openCountCapped, more } = await listDecisionsOp(ctx, {
     teamId: team?._id,
     status: args.status,
     projectId,
@@ -1056,6 +1056,7 @@ async function listDecisionsTool(ctx: QueryCtx, args: ToolArgs['list_decisions']
   return {
     count: decisions.length,
     openCount,
+    ...(openCountCapped ? { openCountCapped: true } : {}),
     ...(more ? { more: true } : {}),
     decisions: await Promise.all(decisions.map((d) => decisionOut(ctx, lookup, d, { fullContext: false }))),
   };

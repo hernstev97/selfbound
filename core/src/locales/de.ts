@@ -394,6 +394,7 @@ export default {
 
   // app/detail.ts
   'Description not saved': 'Beschreibung nicht gespeichert',
+  'Editor not loaded': 'Editor nicht geladen',
   'Older comments not loaded': 'Ältere Kommentare nicht geladen',
   'Comment not saved': 'Kommentar nicht gespeichert',
   'Comment not updated': 'Kommentar nicht geändert',

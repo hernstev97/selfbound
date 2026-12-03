@@ -3,7 +3,7 @@
 // subscribed only while the page is open.
 import { api } from '@selfbound/backend/api';
 import type { Id } from '@selfbound/backend/dataModel';
-import type { DecisionOption, DecisionStatus } from '@selfbound/backend/shared/review';
+import { DECISION_LIMITS, type DecisionOption, type DecisionStatus } from '@selfbound/backend/shared/review';
 import { actorName } from '../format.ts';
 import { msg, t } from '../i18n.ts';
 import { Slice } from '../observable.ts';
@@ -179,10 +179,25 @@ export class DecisionsController {
     if (this.state.get().team !== null) this.state.set(INITIAL);
   }
 
+  #resolvePendingDeepLink() {
+    if (!this.#pendingDeepLinkId) return;
+    const hit = this.#raw.find((d) => d._id === this.#pendingDeepLinkId);
+    if (!hit) return;
+    this.#selectedId = hit._id;
+    if (this.#filter === 'open' && hit.status !== 'open') this.#filter = 'all';
+    else if (this.#filter === 'decided' && hit.status === 'open') this.#filter = 'all';
+    if (this.#projectId && hit.projectId !== this.#projectId) this.#projectId = null;
+    this.#setMobileDetail(true);
+    this.#pendingDeepLinkId = null;
+  }
+
   #subscribe() {
     const team = this.team();
     if (!team) return;
-    if (this.#watch?.teamId === team._id) return;
+    if (this.#watch?.teamId === team._id) {
+      this.#resolvePendingDeepLink();
+      return;
+    }
     this.#stopWatch();
     this.#teamId = team._id;
     const { slice, release } = this.app.store.watch(api.decisions.list, { teamId: team._id });
@@ -191,15 +206,7 @@ export class DecisionsController {
       if (!value) return;
       this.#raw = value.decisions as DecisionRow[];
       this.#loaded = true;
-      // Deep link to a decided/dismissed decision: show it by switching filter if needed.
-      if (this.#pendingDeepLinkId) {
-        const hit = this.#raw.find((d) => d._id === this.#pendingDeepLinkId);
-        if (hit) {
-          this.#selectedId = hit._id;
-          if (this.#filter === 'open' && hit.status !== 'open') this.#filter = 'all';
-          this.#pendingDeepLinkId = null;
-        }
-      }
+      this.#resolvePendingDeepLink();
       this.#recompute();
     };
     const stop = slice.subscribe(update);
@@ -436,7 +443,7 @@ export class DecisionsController {
             store.setQuery(api.decisions.list, { teamId }, { ...list, decisions, openCount: decisions.filter((d) => d.status === 'open').length });
           }
           const counts = store.getQuery(api.decisions.openCounts, {});
-          if (counts && counts[teamId]) {
+          if (counts && counts[teamId] && counts[teamId]! <= DECISION_LIMITS.listMax) {
             const next = { ...counts };
             if (next[teamId]! <= 1) delete next[teamId];
             else next[teamId] = next[teamId]! - 1;
@@ -445,15 +452,17 @@ export class DecisionsController {
         },
       );
       this.app.cues.emit('success');
-      this.#clearDraft();
-      if (this.#filter === 'open') {
-        this.#selectedId = nextOpen;
-        if (!nextOpen) this.#setMobileDetail(false);
+      if (this.#selectedId === target._id) {
+        this.#clearDraft();
+        if (this.#filter === 'open') {
+          this.#selectedId = nextOpen;
+          if (!nextOpen) this.#setMobileDetail(false);
+        }
       }
       const chosen = chosenOptionId ? target.options.find((o) => o.id === chosenOptionId)?.label : null;
       this.app.toasts.show(
         chosen ? t('Decided: {choice}', { choice: chosen }) : t('Decision saved'),
-        { label: t('Undo'), run: () => void this.reopen(target._id) },
+        { label: t('Undo'), run: () => void this.reopen(target._id, { teamId }) },
       );
     } catch (error) {
       this.app.toasts.error(t('Decision not saved'), error);
@@ -493,7 +502,7 @@ export class DecisionsController {
             store.setQuery(api.decisions.list, { teamId }, { ...list, decisions, openCount: decisions.filter((d) => d.status === 'open').length });
           }
           const counts = store.getQuery(api.decisions.openCounts, {});
-          if (counts && counts[teamId]) {
+          if (counts && counts[teamId] && counts[teamId]! <= DECISION_LIMITS.listMax) {
             const next = { ...counts };
             if (next[teamId]! <= 1) delete next[teamId];
             else next[teamId] = next[teamId]! - 1;
@@ -502,12 +511,14 @@ export class DecisionsController {
         },
       );
       this.app.cues.emit('tap');
-      this.#clearDraft();
-      if (this.#filter === 'open') {
-        this.#selectedId = nextOpen;
-        if (!nextOpen) this.#setMobileDetail(false);
+      if (this.#selectedId === target._id) {
+        this.#clearDraft();
+        if (this.#filter === 'open') {
+          this.#selectedId = nextOpen;
+          if (!nextOpen) this.#setMobileDetail(false);
+        }
       }
-      this.app.toasts.show(t('Decision dismissed'), { label: t('Undo'), run: () => void this.reopen(target._id) });
+      this.app.toasts.show(t('Decision dismissed'), { label: t('Undo'), run: () => void this.reopen(target._id, { teamId }) });
     } catch (error) {
       this.app.toasts.error(t('Decision not dismissed'), error);
     } finally {
@@ -516,23 +527,26 @@ export class DecisionsController {
     }
   }
 
-  async reopen(id?: DecisionId) {
+  async reopen(id?: DecisionId, opts?: { teamId?: Id<'teams'> }) {
     const targetId = id ?? this.state.get().selectedId;
-    const target = targetId ? this.#raw.find((d) => d._id === targetId) : null;
-    if (!target || target.status === 'open' || this.#busy) return;
+    const row = targetId ? this.#raw.find((d) => d._id === targetId) : null;
+    if (!targetId || this.#busy) return;
+    // On the Decisions page, require a non-open row; from a toast Undo after navigating away,
+    // allow reopening with the captured teamId even though #leave() cleared #raw.
+    if (row ? row.status === 'open' : !opts?.teamId) return;
+    const teamId = row?.teamId ?? opts!.teamId!;
     this.#busy = true;
     this.#recompute();
     try {
-      const teamId = target.teamId;
       const now = Date.now();
       await this.app.store.call(
         api.decisions.reopen,
-        { id: target._id, requestId: requestId('dec-reopen') },
+        { id: targetId, requestId: requestId('dec-reopen') },
         (store) => {
           const list = store.getQuery(api.decisions.list, { teamId });
           if (list) {
             const decisions = list.decisions.map((d) =>
-              d._id === target._id
+              d._id === targetId
                 ? { ...d, status: 'open' as const, chosenOptionId: undefined, customAnswer: undefined, note: undefined, decidedAt: undefined, decidedBy: undefined, updatedAt: now }
                 : d,
             );
@@ -540,13 +554,16 @@ export class DecisionsController {
           }
           const counts = store.getQuery(api.decisions.openCounts, {});
           if (counts) {
-            store.setQuery(api.decisions.openCounts, {}, { ...counts, [teamId]: (counts[teamId] ?? 0) + 1 });
+            const nextCount = Math.min(DECISION_LIMITS.listMax + 1, (counts[teamId] ?? 0) + 1);
+            store.setQuery(api.decisions.openCounts, {}, { ...counts, [teamId]: nextCount });
           }
         },
       );
       this.app.cues.emit('tap');
-      this.#selectedId = target._id;
-      this.#clearDraft();
+      if (this.#teamId === teamId) {
+        this.#selectedId = targetId;
+        this.#clearDraft();
+      }
       this.app.toasts.show(t('Decision reopened'));
     } catch (error) {
       this.app.toasts.error(t('Decision not reopened'), error);
@@ -576,7 +593,7 @@ export class DecisionsController {
           }
           if (target.status === 'open') {
             const counts = store.getQuery(api.decisions.openCounts, {});
-            if (counts && counts[teamId]) {
+            if (counts && counts[teamId] && counts[teamId]! <= DECISION_LIMITS.listMax) {
               const next = { ...counts };
               if (next[teamId]! <= 1) delete next[teamId];
               else next[teamId] = next[teamId]! - 1;
@@ -586,9 +603,11 @@ export class DecisionsController {
         },
       );
       this.app.cues.emit('destructive');
-      this.#selectedId = nextId;
-      this.#clearDraft();
-      if (!nextId) this.#setMobileDetail(false);
+      if (this.#selectedId === target._id) {
+        this.#selectedId = nextId;
+        this.#clearDraft();
+        if (!nextId) this.#setMobileDetail(false);
+      }
       this.app.toasts.show(t('Decision deleted'));
     } catch (error) {
       this.app.toasts.error(t('Decision not deleted'), error);

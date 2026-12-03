@@ -35,26 +35,32 @@ function png(width: number, height: number, rgb: [number, number, number]) {
   return new Uint8Array(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
 }
 
-let teamId: string;
 let shotUrl: string;
 let decShotUrl: string;
 
-test.beforeAll(async () => {
+async function makeTeam(key: string, name: string, features?: { decisions?: boolean; testing?: boolean }) {
   const client = backend();
-  const created = await client.mutation(api.teams.create, { key: 'REV', name: 'Review Lab', hue: 195 });
-  teamId = created.teamId;
-  await client.mutation(api.projects.create, { teamId: teamId as never, name: 'Release 1.0', state: 'active' });
+  const created = await client.mutation(api.teams.create, { key, name, hue: 195 });
+  await client.mutation(api.projects.create, { teamId: created.teamId as never, name: 'Release 1.0', state: 'active' });
+  if (features?.decisions || features?.testing) {
+    await agentCall('update_team_features', { team: key, ...(features.decisions ? { decisions: true } : {}), ...(features.testing ? { testing: true } : {}) });
+  }
+  return created.teamId;
+}
+
+test.beforeAll(async () => {
   shotUrl = await uploadImage(png(160, 100, [52, 130, 196]));
   decShotUrl = await uploadImage(png(180, 110, [110, 82, 196]));
 });
 
 test('Team settings toggles Decisions and Testing independently and updates sidebar', async ({ page }) => {
-  await open(page, '/team/REV');
+  await makeTeam('REVT', 'Review Toggles');
+  await open(page, '/team/REVT');
   // Off by default: neither appears in the sidebar.
-  await expect(page.getByTestId('nav-team-REV-decisions')).toHaveCount(0);
-  await expect(page.getByTestId('nav-team-REV-testing')).toHaveCount(0);
+  await expect(page.getByTestId('nav-team-REVT-decisions')).toHaveCount(0);
+  await expect(page.getByTestId('nav-team-REVT-testing')).toHaveCount(0);
 
-  await page.goto('/settings/teams/REV');
+  await page.goto('/settings/teams/REVT');
   await expect(page.getByTestId('team-acceptance')).toBeVisible();
   const decToggle = page.getByTestId('team-decisions-on');
   const tstToggle = page.getByTestId('team-testing-on');
@@ -66,20 +72,21 @@ test('Team settings toggles Decisions and Testing independently and updates side
   await expect(decToggle).toHaveAttribute('aria-checked', 'true');
   await settled(page);
 
-  await page.goto('/team/REV');
-  await expect(page.getByTestId('nav-team-REV-decisions')).toBeVisible();
-  await expect(page.getByTestId('nav-team-REV-testing')).toHaveCount(0);
+  await page.goto('/team/REVT');
+  await expect(page.getByTestId('nav-team-REVT-decisions')).toBeVisible();
+  await expect(page.getByTestId('nav-team-REVT-testing')).toHaveCount(0);
 
   // Enable Testing via MCP too.
-  await agentCall('update_team_features', { team: 'REV', testing: true });
-  await expect(page.getByTestId('nav-team-REV-testing')).toBeVisible();
+  await agentCall('update_team_features', { team: 'REVT', testing: true });
+  await expect(page.getByTestId('nav-team-REVT-testing')).toBeVisible();
 });
 
 test('Decisions: Desktop keyboard navigation, Lightbox, confirm, reopen, dismiss, and MCP readback', async ({ page }) => {
+  await makeTeam('REVD', 'Review Decisions', { decisions: true });
   // Seed two decisions via MCP (one with screenshot).
   const d1 = await agentCall('create_decision', {
     requestId: 'e2e-dec-0001',
-    team: 'REV',
+    team: 'REVD',
     title: 'Which navigation style on mobile?',
     context: `Two prototypes compared:\n\n![Mobile nav mockup](${decShotUrl})`,
     options: [
@@ -92,7 +99,7 @@ test('Decisions: Desktop keyboard navigation, Lightbox, confirm, reopen, dismiss
 
   await agentCall('create_decision', {
     requestId: 'e2e-dec-0002',
-    team: 'REV',
+    team: 'REVD',
     title: 'Default sort order for audit log?',
     options: [
       { label: 'Newest first' },
@@ -100,11 +107,11 @@ test('Decisions: Desktop keyboard navigation, Lightbox, confirm, reopen, dismiss
     ],
   });
 
-  await open(page, '/team/REV');
-  await expect(page.getByTestId('nav-team-REV-decisions-count')).toHaveText('2');
+  await open(page, '/team/REVD');
+  await expect(page.getByTestId('nav-team-REVD-decisions-count')).toHaveText('2');
   await page.keyboard.press('g');
   await page.keyboard.press('d');
-  await expect(page).toHaveURL(/\/team\/REV\/decisions$/);
+  await expect(page).toHaveURL(/\/team\/REVD\/decisions$/);
   await expect(page.getByTestId('decisions-page')).toBeVisible();
   await expect(page.getByTestId('decision-row')).toHaveCount(2);
 
@@ -157,12 +164,13 @@ test('Decisions: Desktop keyboard navigation, Lightbox, confirm, reopen, dismiss
 });
 
 test('Testing protocol: test steps, Lightbox, Skip, Needs rework, Approve and fallback issue', async ({ page }) => {
+  await makeTeam('REVQ', 'Review Testing', { testing: true });
   // Agent creates 3 in_review issues: 1 with test steps + screenshot, 1 legacy without steps, 1 for skip/approve.
   await agentCall('create_issues', {
     requestId: 'e2e-tst-0001',
     issues: [
       {
-        team: 'REV',
+        team: 'REVQ',
         title: 'Verify checkout banner',
         status: 'in_review',
         priority: 'high',
@@ -171,14 +179,14 @@ test('Testing protocol: test steps, Lightbox, Skip, Needs rework, Approve and fa
         testingNotes: `Captured banner:\n\n![Checkout banner](${shotUrl})`,
       },
       {
-        team: 'REV',
+        team: 'REVQ',
         title: 'Legacy issue without test steps',
         status: 'in_review',
         priority: 'medium',
         description: `Plain issue description with screenshot.\n\n![Legacy shot](${shotUrl})`,
       },
       {
-        team: 'REV',
+        team: 'REVQ',
         title: 'Quick smoke check',
         status: 'in_review',
         priority: 'low',
@@ -186,11 +194,11 @@ test('Testing protocol: test steps, Lightbox, Skip, Needs rework, Approve and fa
     ],
   });
 
-  await open(page, '/team/REV');
-  await expect(page.getByTestId('nav-team-REV-testing-count')).toHaveText('3');
+  await open(page, '/team/REVQ');
+  await expect(page.getByTestId('nav-team-REVQ-testing-count')).toHaveText('3');
   await page.keyboard.press('g');
   await page.keyboard.press('q');
-  await expect(page).toHaveURL(/\/team\/REV\/testing$/);
+  await expect(page).toHaveURL(/\/team\/REVQ\/testing$/);
   await expect(page.getByTestId('testing-page')).toBeVisible();
   await expect(page.getByTestId('testing-progress')).toContainText('0 checked · 3 remaining');
 
@@ -244,11 +252,23 @@ test('Testing protocol: test steps, Lightbox, Skip, Needs rework, Approve and fa
 });
 
 test('Mobile viewport (390×844): Decisions and Testing 2-layer touch flow without horizontal overflow', async ({ page }) => {
+  await makeTeam('REVM', 'Review Mobile', { decisions: true, testing: true });
+  await agentCall('create_decision', {
+    requestId: 'e2e-mob-dec-1',
+    team: 'REVM',
+    title: 'Confirm mobile spacing?',
+    options: [{ label: 'Compact' }, { label: 'Roomy' }],
+  });
+  await agentCall('create_issues', {
+    requestId: 'e2e-mob-tst-1',
+    issues: [{ team: 'REVM', title: 'Mobile banner smoke check', status: 'in_review', testSteps: ['Renders without overflow'] }],
+  });
+
   await page.setViewportSize({ width: 390, height: 844 });
 
   // Decisions mobile flow.
-  await open(page, '/team/REV');
-  await page.goto('/team/REV/decisions');
+  await open(page, '/team/REVM');
+  await page.goto('/team/REVM/decisions');
   await expect(page.getByTestId('decisions-page')).toHaveAttribute('data-layer', 'list');
   const decOverflowList = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   expect(decOverflowList).toBe(false);
@@ -263,8 +283,8 @@ test('Mobile viewport (390×844): Decisions and Testing 2-layer touch flow witho
   await page.getByTestId('decision-confirm').click();
   await settled(page);
 
-  // Testing mobile flow (1 skipped issue remains in_review).
-  await page.goto('/team/REV/testing');
+  // Testing mobile flow.
+  await page.goto('/team/REVM/testing');
   await expect(page.getByTestId('testing-page')).toHaveAttribute('data-layer', 'list');
   await page.getByTestId('testing-row').first().click();
   await expect(page.getByTestId('testing-page')).toHaveAttribute('data-layer', 'detail');

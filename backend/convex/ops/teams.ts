@@ -156,8 +156,11 @@ export async function updateTeam(
   }
   const effectiveWiki = args.wiki !== undefined ? (args.wiki ?? undefined) : team.wiki;
   if (args.decisions !== undefined) patch.decisions = args.decisions ? true : undefined;
-  if (args.testing !== undefined) {
-    if (args.testing && effectiveWiki === 'only') invalid(`${team.key} is a knowledge-only team and has no issues for testing.`);
+  const effectiveTesting = args.testing !== undefined ? args.testing : team.testing === true;
+  if (effectiveWiki === 'only' && effectiveTesting) {
+    if (args.testing === true) invalid(`${team.key} is a knowledge-only team and has no issues for testing.`);
+    patch.testing = undefined;
+  } else if (args.testing !== undefined) {
     patch.testing = args.testing ? true : undefined;
   }
   if (args.defaultModel !== undefined) {

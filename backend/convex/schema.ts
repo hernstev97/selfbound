@@ -1115,10 +1115,13 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   })
+    .index('by_updated', ['updatedAt'])
+    .index('by_status', ['status', 'updatedAt'])
     .index('by_team', ['teamId', 'updatedAt'])
     .index('by_team_status', ['teamId', 'status', 'updatedAt'])
-    .index('by_issue', ['issueId'])
-    .index('by_project', ['projectId']),
+    .index('by_issue', ['issueId', 'updatedAt'])
+    .index('by_project', ['projectId', 'updatedAt'])
+    .index('by_project_status', ['projectId', 'status', 'updatedAt']),
 
   // Optional structured test steps and testing notes for an issue (ops/testing.ts). Kept out of
   // `issues` so the issue buckets stay small. One row per issue at most; follows team moves.

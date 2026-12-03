@@ -158,12 +158,14 @@ export class TestingController {
   #query = '';
   #selectedId: IssueId | null = null;
   #pendingKey: string | null = null;
+  #queueIds = new Set<IssueId>();
   #skipped: IssueId[] = [];
   #sessionChecked: TestingSessionItem[] = [];
   #mobileDetail = false;
   #reworkOpen = false;
   #reworkNote = '';
   #reworkFocusTick = 0;
+  #restoreRework: { id: IssueId; note: string } | null = null;
   #busy = false;
   #plansWatch: { teamId: Id<'teams'>; release: () => void; stop: () => void } | null = null;
   #detailWatch: { id: IssueId; unsub: () => void } | null = null;
@@ -186,6 +188,7 @@ export class TestingController {
     const team = this.team();
     if (!team || this.app.nav.page.get().name !== 'testing') return;
     for (const id of ids) {
+      if (this.#queueIds.has(id)) return this.#schedule();
       const issue = this.app.store.get(id);
       if (!issue || issue.teamId === team._id) return this.#schedule();
     }
@@ -248,8 +251,10 @@ export class TestingController {
     this.#plansLoaded = false;
     this.#selectedId = null;
     this.#pendingKey = null;
+    this.#queueIds.clear();
     this.#reworkOpen = false;
     this.#reworkNote = '';
+    this.#restoreRework = null;
     this.#mobileDetail = false;
     this.#busy = false;
     if (this.state.get().team !== null) this.state.set(INITIAL);
@@ -416,6 +421,21 @@ export class TestingController {
     }
 
     const queue = groups.flatMap((g) => g.items);
+    this.#queueIds = new Set(queue.map((q) => q.id));
+
+    if (this.#restoreRework) {
+      const { id, note } = this.#restoreRework;
+      if (queue.some((qItem) => qItem.id === id)) {
+        this.#selectedId = id;
+        this.#reworkOpen = true;
+        this.#reworkNote = note;
+        this.#reworkFocusTick++;
+        this.#restoreRework = null;
+      } else {
+        const live = this.app.store.get(id);
+        if (!live || live.status !== 'in_review' || live.deletedAt !== undefined) this.#restoreRework = null;
+      }
+    }
 
     let selectedId = this.#selectedId;
     if (selectedId && !queue.some((qItem) => qItem.id === selectedId)) {
@@ -501,6 +521,7 @@ export class TestingController {
   }
 
   select(id: IssueId, opts: { openMobile?: boolean } = {}) {
+    this.#restoreRework = null;
     if (this.#selectedId !== id) {
       this.#selectedId = id;
       this.#reworkOpen = false;
@@ -639,7 +660,8 @@ export class TestingController {
 
   async submitRework() {
     const active = this.state.get().active;
-    const note = this.#reworkNote.trim();
+    const rawNote = this.#reworkNote;
+    const note = rawNote.trim();
     if (!active || this.#busy) return;
     if (!note) {
       this.app.toasts.show(t('Add a short note explaining what needs rework.'), undefined, 'error');
@@ -675,12 +697,16 @@ export class TestingController {
       );
       this.app.cues.emit('warning');
       this.#recordChecked(item, 'rework');
-      this.#reworkOpen = false;
-      this.#reworkNote = '';
-      this.#selectedId = nextId;
-      if (!nextId) this.#setMobileDetail(false);
+      if (this.#selectedId === item.id) {
+        this.#reworkOpen = false;
+        this.#reworkNote = '';
+        this.#selectedId = nextId;
+        if (!nextId) this.#setMobileDetail(false);
+      }
       this.app.toasts.show(t('{key} sent back for rework', { key: item.key }));
     } catch (error) {
+      // Restore the typed note only for the original issue once it is back in the queue.
+      this.#restoreRework = { id: item.id, note: rawNote };
       this.app.toasts.error(t('Rework not saved'), error);
     } finally {
       this.#busy = false;
