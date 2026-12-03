@@ -27,7 +27,7 @@ export default defineConfig(({ mode }) => {
         output: {
           // Everything startup needs in ONE chunk (compresses better, one request).
           codeSplitting: {
-            groups: [{ name: 'start', test: /node_modules\/\.pnpm\/(convex|svelte)@|\/core\/src\/(?!app\/(sprints|admin|repeat|wiki|pulls|roadmap|decisions|testing)\.ts|move\.ts|sprintlogic\.ts|wikiTree\.ts|roadmap\.ts|locales\/|export\/)|\/backend\/convex\/(_generated\/|shared\/(?!(?:pullRequests|embeds|export|roadmap|review)\.ts))/, priority: 10 }],
+            groups: [{ name: 'start', test: /node_modules\/\.pnpm\/(convex|svelte)@|\/core\/src\/(?!app\/(sprints|admin|repeat|wiki|pulls|roadmap|decisions|testing)\.ts|avatar\.ts|bodyEdit\.ts|move\.ts|sprintlogic\.ts|wikiTree\.ts|roadmap\.ts|locales\/|export\/)|\/backend\/convex\/(_generated\/|shared\/(?!(?:pullRequests|embeds|export|roadmap|review|notifyEvents|links)\.ts))/, priority: 10 }],
           },
         },
       },

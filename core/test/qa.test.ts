@@ -250,6 +250,7 @@ describe('description and activity', () => {
     const { client, app } = await setup([doc(0)]);
     app.nav.go({ name: 'issue', key: 'ACME-1' });
     client.push('issues:detail', { id: 'i0' }, detail(1, 'Old'));
+    await app.detail.loadBodyEdit();
     app.detail.startEdit();
     expect(app.detail.desc.get().dirty).toBe(false);
     app.detail.input('Old and new');

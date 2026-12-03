@@ -20,7 +20,7 @@ function once<T>(load: Loader<T>): Loader<T> {
     }));
 }
 
-const issuePage = once(() => import('../pages/IssuePage.svelte'));
+const issuePage = once(() => Promise.all([import('../pages/IssuePage.svelte'), app.detail.loadBodyEdit()]).then(([m]) => m));
 
 export const pages = {
   issue: issuePage,
