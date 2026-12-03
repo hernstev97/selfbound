@@ -137,6 +137,21 @@
 
   {#if team.wiki !== 'only'}<TeamRoadmap {team} />{/if}
 
+  <h2 class="section-title">{t('Acceptance')}</h2>
+  <p class="section-lead">{t('Optional review areas for this team. Both can be turned on or off independently here or by agents via MCP.')}</p>
+  <div class="card-list" data-testid="team-acceptance">
+    <div class="card-row">
+      <span class="t">{t('Decisions')}<div class="sub">{t('Shows "Decisions" in the sidebar to collect open questions and choices.')}</div></span>
+      <button class={['toggle', team.decisions && 'on']} role="switch" aria-checked={team.decisions === true} aria-label={t('Decisions')} data-testid="team-decisions-on" onclick={() => void admin.updateTeam(team!._id as TeamId, { decisions: !team!.decisions })}></button>
+    </div>
+    {#if team.wiki !== 'only'}
+      <div class="card-row">
+        <span class="t">{t('Testing protocol')}<div class="sub">{t('Shows "Testing" in the sidebar to check issues in review step by step.')}</div></span>
+        <button class={['toggle', team.testing && 'on']} role="switch" aria-checked={team.testing === true} aria-label={t('Testing protocol')} data-testid="team-testing-on" onclick={() => void admin.updateTeam(team!._id as TeamId, { testing: !team!.testing })}></button>
+      </div>
+    {/if}
+  </div>
+
   <h2 class="section-title">{t('Logo')}</h2>
   <p class="section-lead">{t('SVG or PNG, square, at most 256 KB. Optionally a second logo for dark backgrounds. From Inkscape, save as "Plain SVG".')}</p>
   <div class="card-list" data-testid="team-logos">

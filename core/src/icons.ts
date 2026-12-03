@@ -133,6 +133,9 @@ export const ICON = {
   // Roadmap (SELF-113): three columns of cards; progress: bars on a time line; image export.
   roadmap: stroke('M2.5 3h3v10h-3ZM6.5 3h3v6h-3ZM10.5 3h3v8h-3Z'),
   progress: stroke('M2.5 2.5v11M5 4.5h6M5 8h8M5 11.5h4'),
+  // Acceptance areas (SELF-117): decisions fork and testing checklist clipboard.
+  decisions: stroke('M8 13.5V8M8 8 4 4m4 4 4-4M4 7V4h3M12 7V4H9'),
+  testing: stroke('M6 2.5h4a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5H6a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5ZM4.5 3.5h-1a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1M5.5 8.5l1.6 1.6 3.4-3.4'),
   image: stroke('M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM2.5 10.5l3-3 3 3 2-2 3 3M10 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z'),
   minus: stroke('M3.5 8h9'),
   page: stroke('M4.5 2h5l3 3v8.5a.5.5 0 0 1-.5.5h-7.5a.5.5 0 0 1-.5-.5v-11a.5.5 0 0 1 .5-.5ZM9.5 2v3h3M6 8.5h4M6 11h4'),

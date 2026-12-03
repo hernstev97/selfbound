@@ -18,7 +18,7 @@ import { Auth } from '../auth.ts';
 import { Slice } from '../observable.ts';
 import type { Page } from '../route.ts';
 import { IssueStore, type DebugHooks } from '../store.ts';
-import { t } from '../i18n.ts';
+import { t, tc } from '../i18n.ts';
 import type { IssueId, TeamBadge } from '../types.ts';
 import { INBOX_ROW_HEIGHT, ROW_HEIGHT, ROW_HEIGHT_MOBILE } from '../window.ts';
 import { CreateController } from './create.ts';
@@ -31,9 +31,11 @@ import { Navigator } from './nav.ts';
 import { PaletteController } from './palette.ts';
 import { Perf } from './perf.ts';
 import { Prefs, type SidebarTeamSize } from './prefs.ts';
+import type { DecisionsController } from './decisions.ts';
 import type { PullsController } from './pulls.ts';
 import type { RoadmapController } from './roadmap.ts';
 import type { SprintController } from './sprints.ts';
+import type { TestingController } from './testing.ts';
 import type { WikiController } from './wiki.ts';
 import { Cues } from './cues.ts';
 import { Toasts } from './toasts.ts';
@@ -63,6 +65,14 @@ export interface SidebarTeam {
   wiki: 'on' | 'only' | null;
   /** Roadmap turned on (SELF-113) */
   roadmap: boolean;
+  /** Decisions area turned on (SELF-117) */
+  decisions: boolean;
+  /** Testing protocol turned on (SELF-117) */
+  testing: boolean;
+  /** Open decisions count for this team */
+  openDecisions: number;
+  /** Open in-review issues count for this team */
+  inReview: number;
 }
 
 /** Numbers on a team card (App.teamStats). */
@@ -167,6 +177,9 @@ export class App {
   #statsTimer: ReturnType<typeof setTimeout> | null = null;
   #pullCounts: SidebarState['pulls'] = { ready: 0, failing: 0 };
   #watchingPulls = false;
+  #decisionCounts: Record<string, number> = {};
+  #decisionCountsArmed = false;
+  #decisionCountsStop: (() => void) | null = null;
 
   constructor(options: AppOptions) {
     this.debug = options.debug;
@@ -201,6 +214,7 @@ export class App {
         this.side.onIssues(ids);
         this.#sprints?.refresh();
         this.#roadmap?.onIssues(ids);
+        this.#testing?.onIssues(ids);
         this.detail.refreshIf(ids);
         this.#updateSidebar();
         this.#checkIssuePage();
@@ -211,6 +225,9 @@ export class App {
         this.#sprints?.refresh();
         this.#wiki?.refresh();
         this.#roadmap?.onMeta();
+        this.#decisions?.onMeta();
+        this.#testing?.onMeta();
+        this.#syncDecisionCountsWatch();
         this.detail.refresh();
         this.#updateSidebar();
         this.#redirectWikiOnly(this.nav.page.get());
@@ -218,6 +235,8 @@ export class App {
       store.agents.subscribe(() => {
         this.main.rows.refreshAll();
         this.side.rows.refreshAll();
+        this.#decisions?.onAgents();
+        this.#testing?.onAgents();
         this.detail.refresh();
       }),
       store.sync.subscribe(() => this.#checkIssuePage()),
@@ -296,6 +315,8 @@ export class App {
 
   dispose() {
     if (this.#statsTimer) clearTimeout(this.#statsTimer);
+    this.#decisionCountsStop?.();
+    this.#decisionCountsStop = null;
     for (const d of this.#disposers) d();
     this.store.stop();
   }
@@ -424,6 +445,62 @@ export class App {
     return this.#roadmapLoading;
   }
 
+  #decisions: DecisionsController | null = null;
+  #decisionsLoading: Promise<DecisionsController> | null = null;
+
+  /** Decisions of a team (SELF-117); available after `loadDecisions()` (own chunk). */
+  get decisions(): DecisionsController {
+    if (!this.#decisions) throw new Error('Decisions are not loaded yet (app.loadDecisions())');
+    return this.#decisions;
+  }
+
+  decisionsLoaded(): DecisionsController | null {
+    return this.#decisions;
+  }
+
+  loadDecisions(): Promise<DecisionsController> {
+    this.#decisionsLoading ??= import('./decisions.ts').then(
+      ({ DecisionsController }) => {
+        this.#decisions = new DecisionsController(this);
+        this.#decisions.onPage(this.nav.page.get());
+        return this.#decisions;
+      },
+      (error: unknown) => {
+        this.#decisionsLoading = null;
+        throw error;
+      },
+    );
+    return this.#decisionsLoading;
+  }
+
+  #testing: TestingController | null = null;
+  #testingLoading: Promise<TestingController> | null = null;
+
+  /** Testing protocol of a team (SELF-117); available after `loadTesting()` (own chunk). */
+  get testing(): TestingController {
+    if (!this.#testing) throw new Error('Testing protocol is not loaded yet (app.loadTesting())');
+    return this.#testing;
+  }
+
+  testingLoaded(): TestingController | null {
+    return this.#testing;
+  }
+
+  loadTesting(): Promise<TestingController> {
+    this.#testingLoading ??= import('./testing.ts').then(
+      ({ TestingController }) => {
+        this.#testing = new TestingController(this);
+        this.#testing.onPage(this.nav.page.get());
+        return this.#testing;
+      },
+      (error: unknown) => {
+        this.#testingLoading = null;
+        throw error;
+      },
+    );
+    return this.#testingLoading;
+  }
+
   #pulls: PullsController | null = null;
   #pullsLoading: Promise<PullsController> | null = null;
 
@@ -469,6 +546,42 @@ export class App {
       stop();
       release();
     });
+  }
+
+  /**
+   * Sidebar count of open decisions per enabled team (`decisions.openCounts`). Started when idle
+   * after the first list, and subscribes only when at least one team has Decisions enabled.
+   */
+  watchDecisionCounts() {
+    if (this.#decisionCountsArmed) return;
+    this.#decisionCountsArmed = true;
+    this.#syncDecisionCountsWatch();
+  }
+
+  #syncDecisionCountsWatch() {
+    if (!this.#decisionCountsArmed) return;
+    const anyEnabled = this.store.meta.get()?.teams.some((t) => t.decisions === true) ?? false;
+    if (!anyEnabled) {
+      if (this.#decisionCountsStop) {
+        this.#decisionCountsStop();
+        this.#decisionCountsStop = null;
+        this.#decisionCounts = {};
+      }
+      return;
+    }
+    if (this.#decisionCountsStop) return;
+    const { slice, release } = this.store.watch(api.decisions.openCounts, {});
+    const apply = () => {
+      const value = slice.get();
+      this.#decisionCounts = value ?? {};
+      this.#updateSidebar();
+    };
+    const stop = slice.subscribe(apply);
+    this.#decisionCountsStop = () => {
+      stop();
+      release();
+    };
+    apply();
   }
 
   /** The list in use. */
@@ -529,8 +642,8 @@ export class App {
     const page = this.detail.pageId();
     const name = this.nav.page.get().name;
     if (name === 'issue') return page ? [page] : [];
-    // Wiki and PR pages: status and other issue shortcuts must not hit a (hidden) issue of the list.
-    if (name === 'wiki' || name === 'article' || name === 'pr' || name === 'pulls') return [];
+    // Wiki, PR and acceptance pages: status and other issue shortcuts must not hit a (hidden) issue of the list.
+    if (name === 'wiki' || name === 'article' || name === 'pr' || name === 'pulls' || name === 'decisions' || name === 'testing') return [];
     // Roadmap: the issue beside it, else the focused card (never the hidden list).
     if (name === 'roadmap') {
       const beside = this.detail.besideShown() ? this.detail.beside.get() : null;
@@ -553,7 +666,7 @@ export class App {
   contextTeam(): string | null {
     const page = this.nav.page.get();
     if (page.name === 'view') return page.view.team;
-    if (page.name === 'wiki' || page.name === 'roadmap') return page.team;
+    if (page.name === 'wiki' || page.name === 'roadmap' || page.name === 'decisions' || page.name === 'testing') return page.team;
     if (page.name === 'issue') {
       const issue = this.store.byKey(page.key);
       return issue ? this.store.teamKey(issue.teamId) : null;
@@ -622,6 +735,10 @@ export class App {
     else if (page.name === 'pulls') void this.loadPulls();
     if (this.#roadmap) this.#roadmap.onPage(page);
     else if (page.name === 'roadmap') void this.loadRoadmap();
+    if (this.#decisions) this.#decisions.onPage(page);
+    else if (page.name === 'decisions') void this.loadDecisions();
+    if (this.#testing) this.#testing.onPage(page);
+    else if (page.name === 'testing') void this.loadTesting();
     // The issue beside the roadmap stays while its own page is open (Enter, then back).
     if (page.name !== 'roadmap' && page.name !== 'issue') this.detail.showBeside(null);
     this.mobileDrawer.set(false);
@@ -636,7 +753,7 @@ export class App {
       if (focus && !this.list.order().includes(focus)) this.list.focusEdge(false);
     }
     // Team page: the team becomes the sidebar's current team (issue pages do not change it).
-    const team = page.name === 'projects' || page.name === 'wiki' || page.name === 'roadmap' ? page.team : page.name === 'view' ? page.view.team : null;
+    const team = page.name === 'projects' || page.name === 'wiki' || page.name === 'roadmap' || page.name === 'decisions' || page.name === 'testing' ? page.team : page.name === 'view' ? page.view.team : null;
     if (team && team !== this.prefs.state.get().currentTeam) this.prefs.set({ currentTeam: team });
     this.#updateSidebar();
     const wasIssue = this.shell.get().page === 'issue';
@@ -657,6 +774,8 @@ export class App {
     if (page.name === 'projects') return `${t('Projects')} · ${page.team} · Selfbound`;
     if (page.name === 'wiki') return `${t('Knowledge')} · ${page.team} · Selfbound`;
     if (page.name === 'roadmap') return `${page.tab === 'progress' ? t('Progress') : t('Roadmap')} · ${page.team} · Selfbound`;
+    if (page.name === 'decisions') return `${t('Decisions')} · ${page.team} · Selfbound`;
+    if (page.name === 'testing') return `${tc('area', 'Testing')} · ${page.team} · Selfbound`;
     if (page.name === 'article') return `${t('Knowledge')} · Selfbound`;
     if (page.name === 'pr') return `${page.repo.split('/')[1] ?? page.repo}#${page.number} · Selfbound`;
     if (page.name === 'pulls') return `${t('Pull requests')} · Selfbound`;
@@ -772,12 +891,21 @@ export class App {
       return;
     }
     // From a roadmap into the other team's roadmap if it has one.
-    if (page.name === 'roadmap' && this.store.meta.get()?.teams.find((t) => t.key === key)?.roadmap?.on) {
+    const targetTeam = this.store.meta.get()?.teams.find((t) => t.key === key);
+    if (page.name === 'roadmap' && targetTeam?.roadmap?.on) {
       this.nav.go({ name: 'roadmap', team: key, tab: page.tab });
       return;
     }
+    if (page.name === 'decisions' && targetTeam?.decisions === true) {
+      this.nav.go({ name: 'decisions', team: key });
+      return;
+    }
+    if (page.name === 'testing' && targetTeam?.testing === true && targetTeam?.wiki !== 'only') {
+      this.nav.go({ name: 'testing', team: key });
+      return;
+    }
     // From the wiki into the other team's wiki if it has one; wiki-only teams always go there.
-    const wiki = this.store.meta.get()?.teams.find((t) => t.key === key)?.wiki;
+    const wiki = targetTeam?.wiki;
     if (wiki === 'only' || ((page.name === 'wiki' || page.name === 'article') && wiki)) {
       this.nav.go({ name: 'wiki', team: key });
       return;
@@ -798,13 +926,15 @@ export class App {
   #updateSidebar() {
     const meta = this.store.meta.get();
     const prefs = this.prefs.state.get();
-    const { inbox, triage, triageByTeam, snoozed } = this.store.counts();
+    const { inbox, triage, triageByTeam, inReviewByTeam, snoozed } = this.store.counts();
     const page = this.nav.page.get();
     let active: string = page.name;
     if (page.name === 'view') active = page.view.team ? `team:${page.view.team}:${page.view.kind === 'all' || page.view.kind === 'project' ? 'active' : page.view.kind}` : page.view.kind;
     if (page.name === 'projects') active = `team:${page.team}:projects`;
     if (page.name === 'wiki') active = `team:${page.team}:wiki`;
     if (page.name === 'roadmap') active = `team:${page.team}:roadmap`;
+    if (page.name === 'decisions') active = `team:${page.team}:decisions`;
+    if (page.name === 'testing') active = `team:${page.team}:testing`;
     if (page.name === 'view' && page.view.kind === 'project') active = `team:${page.view.team}:projects`;
     if (page.name === 'view' && (page.view.kind === 'plan' || page.view.kind === 'close')) active = 'sprint';
     if (page.name === 'sprints') active = 'sprint';
@@ -819,6 +949,10 @@ export class App {
       triage: triageByTeam.get(t._id) ?? 0,
       wiki: t.wiki ?? null,
       roadmap: t.roadmap?.on === true && t.wiki !== 'only',
+      decisions: t.decisions === true,
+      testing: t.testing === true && t.wiki !== 'only',
+      openDecisions: this.#decisionCounts[t._id] ?? 0,
+      inReview: inReviewByTeam.get(t._id) ?? 0,
     }));
     const others = teams.filter((t) => t.key !== currentKey);
     const next: SidebarState = {

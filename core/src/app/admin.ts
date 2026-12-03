@@ -111,10 +111,13 @@ export class Admin {
     }
   }
 
-  /** `wiki`: 'on' = wiki, null = none (only without pages). */
-  updateTeam(teamId: TeamId, patch: { key?: string; name?: string; hue?: number; dormant?: boolean; wiki?: 'on' | 'only' | null }) {
+  /** `wiki`: 'on' = wiki, null = none (only without pages). `decisions` / `testing`: per-team acceptance areas. */
+  updateTeam(teamId: TeamId, patch: { key?: string; name?: string; hue?: number; dormant?: boolean; wiki?: 'on' | 'only' | null; decisions?: boolean; testing?: boolean }) {
     const now = Date.now();
-    const local = { ...patch, ...(patch.wiki === null ? { wiki: undefined } : {}) };
+    const local: Record<string, unknown> = { ...patch };
+    if (patch.wiki === null) local.wiki = undefined;
+    if (patch.decisions === false) local.decisions = undefined;
+    if (patch.testing === false) local.testing = undefined;
     // A team with issues keeps its old key (like the server), so old identifiers resolve right away.
     const keepsKey = patch.key !== undefined && this.store.all().some((i) => i.teamId === teamId);
     const renamed = (team: TeamDoc): Partial<TeamDoc> => {

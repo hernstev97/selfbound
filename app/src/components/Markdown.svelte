@@ -16,6 +16,7 @@
   import { highlightReady, loadHighlight, needsHighlight } from '../lib/highlightLoad.ts';
   import { cardEmbeds, driveEmbeds, highlightVersion, onHighlightChange, onMarkdownReady, renderMarkdown, withoutAgentDetails } from '../lib/markdown.ts';
   import LangPicker from './LangPicker.svelte';
+  import type { ViewerImage } from './pr/ImageViewer.svelte';
   import { app } from '../app-instance.ts';
 
   interface Props {
@@ -23,11 +24,12 @@
     class?: string;
     ontoggle?: (index: number, total: number) => void;
     onlang?: (index: number, total: number, lang: string) => void;
+    onimage?: (images: ViewerImage[], index: number) => void;
     /** Remembers which agent details are open under this key (issue or page id) while the app runs */
     keep?: string;
   }
 
-  let { markdown, class: cls = '', ontoggle, onlang, keep }: Props = $props();
+  let { markdown, class: cls = '', ontoggle, onlang, onimage, keep }: Props = $props();
   let ready = $state(false);
   let colors = $state(highlightVersion());
   onMarkdownReady(() => (ready = true));
@@ -209,6 +211,25 @@
       if (page.name === 'issue' || page.name === 'article') app.nav.go(page);
       return;
     }
+    // Click on an embedded image: open the in-tab image viewer when the host supplies `onimage`.
+    if (onimage && root && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+      const img = (event.target as Element).closest('img');
+      if (img instanceof HTMLImageElement) {
+        const viewable = (el: HTMLImageElement) => !(el.complete && el.naturalWidth > 0 && el.naturalWidth < 48 && el.naturalHeight < 48);
+        if (viewable(img)) {
+          event.preventDefault();
+          event.stopPropagation();
+          const all = [...root.querySelectorAll('img')].filter(viewable);
+          const images = all.map((el) => ({
+            src: el.currentSrc || el.src,
+            alt: el.getAttribute('alt') ?? '',
+            href: el.closest('a')?.getAttribute('href') || el.src,
+          }));
+          onimage(images, Math.max(0, all.indexOf(img)));
+          return;
+        }
+      }
+    }
     const button = (event.target as Element).closest<HTMLButtonElement>('.codecopy');
     if (!button) return;
     event.stopPropagation();
@@ -225,7 +246,7 @@
 
 {#if html !== null}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class={['md', cls]} bind:this={root} {onclick} ontogglecapture={agentToggle} {@attach embeds} {@attach blocks} {@attach mentions}>{@html html}</div>
+  <div class={['md', onimage && 'md-zoomable', cls]} bind:this={root} {onclick} ontogglecapture={agentToggle} {@attach embeds} {@attach blocks} {@attach mentions}>{@html html}</div>
 {:else}
   <!-- Until the renderer is loaded: the source, without the agent details that will show closed -->
   <div class={['md', cls]} style="white-space: pre-wrap">{withoutAgentDetails(markdown)}</div>
@@ -241,6 +262,9 @@
     height: auto;
     border-radius: 6px;
     vertical-align: top;
+  }
+  .md.md-zoomable :global(img) {
+    cursor: zoom-in;
   }
   .md :global(a.md-img) {
     display: inline-block;

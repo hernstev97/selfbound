@@ -33,6 +33,8 @@ export const TABLES = [
   'articleRevisions',
   'articleSources',
   'publicCards',
+  'issueTests',
+  'decisions',
   'requests',
   'sprints',
   'appearance',
@@ -55,6 +57,8 @@ export const ACTOR_FIELDS = {
   articleRevisions: ['actor'],
   articleSources: ['createdBy'],
   publicCards: ['updatedBy'],
+  issueTests: ['updatedBy'],
+  decisions: ['createdBy', 'decidedBy'],
 } as const satisfies Partial<Record<MigratedTable, readonly string[]>>;
 
 const PAGE = 200;

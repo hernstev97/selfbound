@@ -33,6 +33,10 @@ export const pages = {
   drafts: once(() => import('../pages/DraftsPage.svelte')),
   /** Roadmap and progress (SELF-113): page and core logic (app.loadRoadmap) as separate chunks */
   roadmap: once(() => Promise.all([import('../pages/roadmap/RoadmapPage.svelte'), app.loadRoadmap()]).then(([m]) => m)),
+  /** Decisions (SELF-117): page and core logic (app.loadDecisions) as separate chunks */
+  decisions: once(() => Promise.all([import('../pages/decisions/DecisionsPage.svelte'), app.loadDecisions()]).then(([m]) => m)),
+  /** Testing protocol (SELF-117): page and core logic (app.loadTesting) as separate chunks */
+  testing: once(() => Promise.all([import('../pages/testing/TestingPage.svelte'), app.loadTesting()]).then(([m]) => m)),
   /** Wiki: page and core logic (app.loadWiki) as separate chunks */
   wiki: once(() => Promise.all([import('../pages/wiki/WikiPage.svelte'), app.loadWiki()]).then(([m]) => m)),
   /** Context menu, create dialog, display options, peek */

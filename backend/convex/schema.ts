@@ -101,6 +101,20 @@ export const roadmapSettingsValidator = v.object({
   accent: v.optional(v.string()), // #rrggbb; missing = the team's hue
 });
 
+// Decisions and testing protocol (SELF-117, shared/review.ts).
+export const decisionStatusValidator = v.union(v.literal('open'), v.literal('decided'), v.literal('dismissed'));
+export const decisionOptionValidator = v.object({
+  id: v.string(),
+  label: v.string(),
+  description: v.optional(v.string()),
+  recommended: v.optional(v.boolean()),
+});
+export const testStepValidator = v.object({
+  id: v.string(),
+  text: v.string(),
+  done: v.boolean(),
+});
+
 // Priority limit (shared/priorityLimits.ts): `max` null = no limit; `hard` = reject instead of warn.
 export const priorityLimitValidator = v.object({ max: v.union(v.number(), v.null()), hard: v.boolean() });
 export const priorityLimitsValidator = v.object({ urgent: priorityLimitValidator, high: priorityLimitValidator });
@@ -226,6 +240,9 @@ export default defineSchema({
     defaultModel: v.optional(modelChoiceValidator),
     // Roadmap and progress (SELF-113). Missing = off.
     roadmap: v.optional(roadmapSettingsValidator),
+    // Acceptance areas (SELF-117): independently switchable per team. Missing = off.
+    decisions: v.optional(v.boolean()),
+    testing: v.optional(v.boolean()),
     updatedAt: v.number(),
   }).index('by_key', ['key']),
 
@@ -1075,4 +1092,44 @@ export default defineSchema({
     teamId: v.id('teams'),
     purgedAt: v.number(),
   }).index('by_purged', ['purgedAt']),
+
+  // ---- Acceptance areas per team (SELF-117): decisions and testing protocol.
+
+  // Open and decided questions for a team (ops/decisions.ts). Agents collect questions with
+  // structured options and Markdown context (including uploaded images via fileRefs); the owner
+  // decides in the app, and agents read the outcome via MCP.
+  decisions: defineTable({
+    teamId: v.id('teams'),
+    projectId: v.optional(v.id('projects')),
+    issueId: v.optional(v.id('issues')),
+    title: v.string(),
+    context: v.optional(v.string()),
+    options: v.array(decisionOptionValidator),
+    status: decisionStatusValidator,
+    chosenOptionId: v.optional(v.string()),
+    customAnswer: v.optional(v.string()),
+    note: v.optional(v.string()),
+    decidedAt: v.optional(v.number()),
+    decidedBy: v.optional(actorValidator),
+    createdBy: actorValidator,
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index('by_team', ['teamId', 'updatedAt'])
+    .index('by_team_status', ['teamId', 'status', 'updatedAt'])
+    .index('by_issue', ['issueId'])
+    .index('by_project', ['projectId']),
+
+  // Optional structured test steps and testing notes for an issue (ops/testing.ts). Kept out of
+  // `issues` so the issue buckets stay small. One row per issue at most; follows team moves.
+  issueTests: defineTable({
+    issueId: v.id('issues'),
+    teamId: v.id('teams'),
+    steps: v.array(testStepValidator),
+    notes: v.optional(v.string()),
+    updatedAt: v.number(),
+    updatedBy: actorValidator,
+  })
+    .index('by_issue', ['issueId'])
+    .index('by_team', ['teamId']),
 });

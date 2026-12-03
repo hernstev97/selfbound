@@ -82,11 +82,18 @@ describe('MCP over HTTP', () => {
       'upload_image',
       'get_current_sprint',
       'list_teams',
+      'update_team_features',
       'list_projects',
       'list_labels',
       'list_statuses',
       'list_models',
       'list_inbox',
+      'list_decisions',
+      'get_decision',
+      'create_decision',
+      'update_decision',
+      'resolve_decision',
+      'reopen_decision',
       'search_articles',
       'list_articles',
       'get_article',
@@ -99,8 +106,8 @@ describe('MCP over HTTP', () => {
       'get_roadmap',
       'update_roadmap',
     ]);
-    // No tool changes teams or logos.
-    expect(JSON.stringify(tools.body.result.tools)).not.toMatch(/logo|create_team|update_team/i);
+    // No tool creates teams or changes logos/names/keys (only update_team_features toggles acceptance areas).
+    expect(JSON.stringify(tools.body.result.tools)).not.toMatch(/logo|create_team|delete_team/i);
 
     const wrong = await client(t, 'selfbound_wrong').rpc('tools/list');
     expect(wrong.status).toBe(401);

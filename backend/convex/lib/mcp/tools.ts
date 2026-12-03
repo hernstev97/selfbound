@@ -10,6 +10,7 @@ import { MODEL_LIMITS } from '../../shared/models';
 import { STATE_NAME_MAX } from '../../shared/workflow';
 import type { Priority } from '../../shared/constants';
 import { PROJECT_STATES } from '../../shared/constants';
+import { DECISION_LIMITS, DECISION_STATUSES, TEST_LIMITS } from '../../shared/review';
 import { ROADMAP_LIMITS, STAGE_CHOICES } from '../../shared/roadmap';
 import {
   anyOf,
@@ -146,6 +147,33 @@ const publicSummary = () =>
   string({ description: 'Public summary for players: two or three plain sentences, no Markdown.', max: ROADMAP_LIMITS.publicSummaryMax, transform: (s) => s.trim() });
 const publicImage = () =>
   string({ description: 'Cover image: the URL or Markdown line returned by upload_image (or an image already in the description).', min: 1, max: 2000 });
+
+/** Testing protocol (SELF-117): concrete verification steps and optional testing notes on an issue. */
+const testStepItem = () =>
+  anyOf<string | { id?: string; text: string; done?: boolean }>(
+    [
+      string({ min: 1, max: TEST_LIMITS.stepTextMax, transform: (s) => s.trim() }),
+      object({
+        id: optional(string({ min: 1, max: 40, transform: (s) => s.trim() })),
+        text: string({ min: 1, max: TEST_LIMITS.stepTextMax, transform: (s) => s.trim() }),
+        done: optional(boolean()),
+      }),
+    ],
+    {
+      description: 'One test step: either plain text or { id?, text, done? }.',
+      hint: 'a test step string or { text, done? }',
+    },
+  );
+const testSteps = () =>
+  array(testStepItem(), {
+    description: `Structured test steps for the testing protocol (up to ${TEST_LIMITS.stepsMax}). Plain strings or { id?, text, done? } objects.`,
+    max: TEST_LIMITS.stepsMax,
+  });
+const testingNotes = () =>
+  string({
+    description: `Markdown testing notes or verification hints shown in the testing protocol. ${VISUAL_BLOCKS}`,
+    max: TEST_LIMITS.notesMax,
+  });
 const labelNames = () =>
   array(string({ min: 1, max: 100, transform: (s) => s.trim() }), {
     description: 'Label names (case-insensitive). The full set: replaces existing labels. See list_labels.',
@@ -278,6 +306,8 @@ const newIssue = object({
   publicTitle: optional(publicTitle()),
   publicSummary: optional(publicSummary()),
   publicImage: optional(publicImage()),
+  testSteps: optional(testSteps()),
+  testingNotes: optional(testingNotes()),
 });
 
 const createIssues = object({
@@ -309,7 +339,7 @@ const expected = object(
   },
 );
 
-const UPDATE_FIELDS = ['title', 'status', 'priority', 'labels', 'project', 'estimate', 'dueDate', 'snoozedUntil', 'parent', 'model', 'description', 'public', 'publicTitle', 'publicSummary', 'publicImage'] as const;
+const UPDATE_FIELDS = ['title', 'status', 'priority', 'labels', 'project', 'estimate', 'dueDate', 'snoozedUntil', 'parent', 'model', 'description', 'public', 'publicTitle', 'publicSummary', 'publicImage', 'testSteps', 'testingNotes'] as const;
 
 // For update_issue and set_status the requestId is optional: setting the same values again
 // changes nothing. With a requestId, though, a retry returns the original result instead of a
@@ -345,6 +375,8 @@ const updateIssue = object(
     publicTitle: optional(nullable(publicTitle())),
     publicSummary: optional(nullable(publicSummary())),
     publicImage: optional(nullable(publicImage())),
+    testSteps: optional(nullable(testSteps())),
+    testingNotes: optional(nullable(testingNotes())),
     description: optional(
       string({
         description: `New Markdown description (replaces the old one). Requires expectedDescriptionVersion. ${TWO_LAYERS} ${VISUAL_BLOCKS}`,
@@ -454,6 +486,107 @@ const getCurrentSprint = object({});
 
 const listTeams = object({
   includeDormant: optional(boolean({ description: 'Also list dormant (inactive) teams.' }), true),
+});
+
+const TEAM_FEATURE_FIELDS = ['decisions', 'testing'] as const;
+const updateTeamFeatures = object(
+  {
+    requestId: optionalRequestId(),
+    team: teamKey('Team whose acceptance areas to turn on or off. See list_teams.'),
+    decisions: optional(boolean({ description: 'Turn the Decisions area on (true) or off (false) for this team.' })),
+    testing: optional(boolean({ description: 'Turn the Testing protocol area on (true) or off (false) for this team.' })),
+  },
+  {
+    refine(v, _path, errors) {
+      if (!TEAM_FEATURE_FIELDS.some((f) => v[f] !== undefined)) {
+        errors.push(`arguments: nothing to change; give at least one of ${TEAM_FEATURE_FIELDS.join(', ')}`);
+      }
+    },
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Decisions (SELF-117)
+
+const decisionId = (description = 'Decision id (from list_decisions or create_decision).') =>
+  string({ description, min: 1, max: 64, transform: (s) => s.trim() });
+
+const decisionOption = object({
+  id: optional(string({ description: 'Short option ID (e.g. "A", "B"). Defaults to A, B, C …', min: 1, max: DECISION_LIMITS.optionIdMax, transform: (s) => s.trim() })),
+  label: string({ description: 'Concise option label.', min: 1, max: DECISION_LIMITS.optionLabelMax, transform: (s) => s.trim() }),
+  description: optional(string({ description: 'Optional trade-offs or explanation for this option.', max: DECISION_LIMITS.optionDescriptionMax })),
+  recommended: optional(boolean({ description: 'Subtly highlight this option as recommended.' })),
+});
+
+const decisionOptions = () =>
+  array(decisionOption, {
+    description: `Structured options for the decision (up to ${DECISION_LIMITS.optionsMax}).`,
+    max: DECISION_LIMITS.optionsMax,
+  });
+
+const listDecisions = object({
+  team: optional(teamKey('Only decisions of this team.')),
+  status: optional(enumOf(DECISION_STATUSES, { description: 'Only decisions with this status: open, decided or dismissed.' })),
+  project: optional(string({ description: 'Only decisions in this project (name, case-insensitive).', min: 1, max: 200 })),
+  issue: optional(identifier('Only decisions linked to this issue.')),
+  limit: optional(integer({ description: 'Maximum number of results.', min: 1, max: 100 }), 50),
+});
+
+const getDecision = object({
+  id: decisionId(),
+});
+
+const createDecision = object({
+  requestId: requestId(),
+  team: teamKey('Team for the decision. Decisions must be enabled on this team (list_teams / update_team_features).'),
+  title: string({ description: 'Question or decision title.', min: 1, max: DECISION_LIMITS.titleMax, transform: (s) => s.trim() }),
+  context: optional(string({ description: `Context, trade-offs and screenshots in Markdown (use upload_image first). ${VISUAL_BLOCKS}`, max: DECISION_LIMITS.contextMax })),
+  options: optional(decisionOptions()),
+  project: optional(string({ description: 'Optional project name in this team (case-insensitive).', min: 1, max: 200 })),
+  issue: optional(identifier('Optional linked issue identifier.')),
+});
+
+const UPDATE_DECISION_FIELDS = ['title', 'context', 'options', 'project', 'issue'] as const;
+const updateDecision = object(
+  {
+    requestId: optionalRequestId(),
+    id: decisionId(),
+    title: optional(string({ description: 'Updated question or decision title.', min: 1, max: DECISION_LIMITS.titleMax, transform: (s) => s.trim() })),
+    context: optional(nullable(string({ description: `Updated Markdown context, or null to clear. ${VISUAL_BLOCKS}`, max: DECISION_LIMITS.contextMax }))),
+    options: optional(decisionOptions()),
+    project: optional(nullable(string({ description: 'Project name in the same team, or null to remove.', min: 1, max: 200 }))),
+    issue: optional(nullable(identifier('Linked issue identifier, or null to unlink.'))),
+  },
+  {
+    refine(v, _path, errors) {
+      if (!UPDATE_DECISION_FIELDS.some((f) => v[f] !== undefined)) {
+        errors.push(`arguments: nothing to change; give at least one of ${UPDATE_DECISION_FIELDS.join(', ')}`);
+      }
+    },
+  },
+);
+
+const resolveDecision = object(
+  {
+    requestId: optionalRequestId(),
+    id: decisionId(),
+    status: optional(enumOf(['decided', 'dismissed'] as const, { description: 'Outcome: "decided" (default) or "dismissed".' })),
+    chosenOptionId: optional(nullable(string({ description: 'ID of the chosen option (e.g. "A"). Required for "decided" unless customAnswer is given.', min: 1, max: DECISION_LIMITS.optionIdMax, transform: (s) => s.trim() }))),
+    customAnswer: optional(nullable(string({ description: 'Free-text decision answer.', max: DECISION_LIMITS.customAnswerMax }))),
+    note: optional(nullable(string({ description: 'Optional short rationale or note.', max: DECISION_LIMITS.noteMax }))),
+  },
+  {
+    refine(v, _path, errors) {
+      if ((v.status ?? 'decided') === 'decided' && !v.chosenOptionId && !(v.customAnswer && v.customAnswer.trim())) {
+        errors.push('arguments: give chosenOptionId or customAnswer when resolving a decision');
+      }
+    },
+  },
+);
+
+const reopenDecision = object({
+  requestId: optionalRequestId(),
+  id: decisionId(),
 });
 
 const listProjects = object({
@@ -706,11 +839,18 @@ const SCHEMAS = {
   upload_image: uploadImage,
   get_current_sprint: getCurrentSprint,
   list_teams: listTeams,
+  update_team_features: updateTeamFeatures,
   list_projects: listProjects,
   list_labels: listLabels,
   list_statuses: listStatuses,
   list_models: listModels,
   list_inbox: listInbox,
+  list_decisions: listDecisions,
+  get_decision: getDecision,
+  create_decision: createDecision,
+  update_decision: updateDecision,
+  resolve_decision: resolveDecision,
+  reopen_decision: reopenDecision,
   search_articles: searchArticles,
   list_articles: listArticles,
   get_article: getArticle,
@@ -804,8 +944,50 @@ const META: Record<ToolName, Omit<ToolDefinition, 'name' | 'inputSchema'>> = {
   list_teams: {
     title: 'List teams',
     description:
-      'List teams with key, name, whether they are dormant (inactive) and their knowledge area (`wiki`: "on" next to issues, "only" knowledge without issues, null none). Use the key in other tools. A renamed team lists its old keys in `previousKeys`; identifiers and team references with an old key still work.',
+      'List teams with key, name, whether they are dormant (inactive), their knowledge area (`wiki`: "on" next to issues, "only" knowledge without issues, null none) and their acceptance areas (`decisions` and `testing` booleans). Use the key in other tools. A renamed team lists its old keys in `previousKeys`; identifiers and team references with an old key still work.',
     annotations: READ,
+  },
+  update_team_features: {
+    title: 'Update team features',
+    description:
+      'Turn a team\'s Decisions area (`decisions`) and/or Testing protocol area (`testing`) on or off independently. Both default to off for existing teams; turning them on shows them in the team sidebar.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  list_decisions: {
+    title: 'List decisions',
+    description:
+      'List open, decided or dismissed decisions, optionally filtered by team, status, project or linked issue. Returns each decision\'s question, options, chosenOptionId/customAnswer, note, timestamps and a preview of the context. Call get_decision for the full context.',
+    annotations: READ,
+  },
+  get_decision: {
+    title: 'Get decision',
+    description:
+      'Read one decision by id with its full Markdown context, structured options, linked issue/project, status, chosen option or custom answer, note and timestamps.',
+    annotations: READ,
+  },
+  create_decision: {
+    title: 'Create decision',
+    description:
+      'Create an open decision in a team with Decisions enabled (see list_teams / update_team_features): question (`title`), optional Markdown `context` (with screenshots via upload_image), structured `options` (A/B/C with optional description and `recommended`), and optional `project` and `issue` link. requestId makes the call safe to retry.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  update_decision: {
+    title: 'Update decision',
+    description:
+      'Update a decision\'s question, Markdown context, options, project or linked issue. Only the given fields change; null clears context, project or issue.',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  resolve_decision: {
+    title: 'Resolve decision',
+    description:
+      'Record an outcome on a decision: either status "decided" with a chosenOptionId and/or customAnswer (plus optional note), or status "dismissed" (plus optional note).',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  reopen_decision: {
+    title: 'Reopen decision',
+    description:
+      'Reopen a decided or dismissed decision back to status "open", clearing the previous outcome.',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },
   list_projects: {
     title: 'List projects',

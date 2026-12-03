@@ -182,6 +182,7 @@ export class IssueStore {
   #inbox = 0;
   #snoozed = 0;
   #triage = new Map<string, number>();
+  #inReview = new Map<string, number>();
   /** Per team: unstarted, started, and per sprint its issues (without canceled ones) and how many are done */
   #teamCounts = new Map<string, TeamCounts>();
   /** Sub-issues per parent (confirmed issues only; childrenOf adds pending ones) */
@@ -339,11 +340,11 @@ export class IssueStore {
     return this.#pending.has(id);
   }
 
-  /** Unread inbox entries, triage issues (per team) and snoozed issues (without deleted and pending ones). */
-  counts(): { inbox: number; triage: number; triageByTeam: ReadonlyMap<string, number>; snoozed: number } {
+  /** Unread inbox entries, triage issues (per team), in-review issues (per team) and snoozed issues (without deleted and pending ones). */
+  counts(): { inbox: number; triage: number; triageByTeam: ReadonlyMap<string, number>; inReviewByTeam: ReadonlyMap<string, number>; snoozed: number } {
     let triage = 0;
     for (const n of this.#triage.values()) triage += n;
-    return { inbox: this.#inbox, triage, triageByTeam: this.#triage, snoozed: this.#snoozed };
+    return { inbox: this.#inbox, triage, triageByTeam: this.#triage, inReviewByTeam: this.#inReview, snoozed: this.#snoozed };
   }
 
   /** A team's numbers for its sidebar card; `sprint` is the active sprint. */
@@ -384,6 +385,11 @@ export class IssueStore {
       const next = (this.#triage.get(issue.teamId) ?? 0) + sign;
       if (next) this.#triage.set(issue.teamId, next);
       else this.#triage.delete(issue.teamId);
+    }
+    if (issue.status === 'in_review' && !snoozed) {
+      const next = (this.#inReview.get(issue.teamId) ?? 0) + sign;
+      if (next) this.#inReview.set(issue.teamId, next);
+      else this.#inReview.delete(issue.teamId);
     }
     // By status type, not by name: every team has its own statuses.
     const type = TYPE_OF_STATUS[issue.status];

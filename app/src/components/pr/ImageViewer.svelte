@@ -13,6 +13,7 @@
   // Esc closes, ←/→ step through the images of the same text, a click on the image shows it at
   // original size (scrollable), a click beside it closes. The viewer catches these keys before the
   // app's shortcuts, otherwise Esc would also close the pull request next to it.
+  import '../../styles/image-viewer.css';
   import { ICON } from '@selfbound/core';
   import { t } from '@selfbound/core/i18n';
   import { modal } from '../../lib/modal.ts';
