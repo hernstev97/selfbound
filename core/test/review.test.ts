@@ -166,23 +166,39 @@ describe('TestingController & DetailController edge cases', () => {
     await flush();
     expect(app.testing.state.get().queue.map((x) => x.id)).toEqual(['i0']);
 
-    // Failed rework after optimistic removal and rollback restores the typed note AND mobile detail
-    // onto the original issue (even when it was the last visible item in the queue).
+    // Failed rework executing the real optimisticUpdate callback + rollback restores the typed note
+    // AND mobile detail onto the original issue (even when it was the last visible item in the queue).
+    const movedI1 = doc(1, { teamId: 't2' as never, status: 'in_review', priority: 2 });
+    const snapshot = [i0, movedI1];
     app.mobile.set(true);
     app.testing.select('i0' as never, { openMobile: true });
     app.testing.openRework();
     app.testing.setReworkNote('Button overlaps footer');
     let rejectRework!: (err: Error) => void;
-    client.mutation.mockImplementationOnce(() => new Promise((_, rej) => (rejectRework = rej)));
+    let optimisticApplied = false;
+    client.mutation.mockImplementationOnce((_fn: unknown, _args: unknown, rawOpts?: unknown) => {
+      const opts = rawOpts as { optimisticUpdate?: (store: unknown) => void } | undefined;
+      let current = snapshot;
+      opts?.optimisticUpdate?.({
+        getQuery: () => current,
+        setQuery: (_q: unknown, _a: unknown, next: typeof snapshot) => {
+          optimisticApplied = true;
+          current = next;
+          client.push('issues:bucket', { bucket: 0 }, next);
+        },
+      });
+      return new Promise((_, rej) => {
+        rejectRework = (err: Error) => {
+          client.push('issues:bucket', { bucket: 0 }, snapshot);
+          rej(err);
+        };
+      });
+    });
     const pendingRework = app.testing.submitRework();
-    // Simulate optimistic removal of the last visible issue (sets status=todo, clears selection and closes mobile detail).
-    const movedI1 = doc(1, { teamId: 't2' as never, status: 'in_review', priority: 2 });
-    client.push('issues:bucket', { bucket: 0 }, [doc(0, { teamId: 't1' as never, status: 'todo', priority: 1 }), movedI1]);
     await flush();
     await flush();
+    expect(optimisticApplied).toBe(true);
     expect(app.testing.state.get()).toMatchObject({ selectedId: null, mobileDetail: false, reworkOpen: false, reworkNote: '' });
-    // Simulate server rejection + rollback of i0 back to in_review.
-    client.push('issues:bucket', { bucket: 0 }, [i0, movedI1]);
     rejectRework(new Error('network failed'));
     await pendingRework;
     await flush();
