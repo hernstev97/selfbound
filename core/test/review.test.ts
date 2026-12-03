@@ -166,15 +166,28 @@ describe('TestingController & DetailController edge cases', () => {
     await flush();
     expect(app.testing.state.get().queue.map((x) => x.id)).toEqual(['i0']);
 
-    // Failed rework restores the typed note on the original issue when it remains in_review.
+    // Failed rework after optimistic removal and rollback restores the typed note AND mobile detail
+    // onto the original issue (even when it was the last visible item in the queue).
+    app.mobile.set(true);
+    app.testing.select('i0' as never, { openMobile: true });
     app.testing.openRework();
     app.testing.setReworkNote('Button overlaps footer');
-    client.mutation.mockImplementationOnce(async () => {
-      throw new Error('network failed');
-    });
-    await app.testing.submitRework();
+    let rejectRework!: (err: Error) => void;
+    client.mutation.mockImplementationOnce(() => new Promise((_, rej) => (rejectRework = rej)));
+    const pendingRework = app.testing.submitRework();
+    // Simulate optimistic removal of the last visible issue (sets status=todo, clears selection and closes mobile detail).
+    const movedI1 = doc(1, { teamId: 't2' as never, status: 'in_review', priority: 2 });
+    client.push('issues:bucket', { bucket: 0 }, [doc(0, { teamId: 't1' as never, status: 'todo', priority: 1 }), movedI1]);
     await flush();
-    expect(app.testing.state.get()).toMatchObject({ selectedId: 'i0', reworkOpen: true, reworkNote: 'Button overlaps footer' });
+    await flush();
+    expect(app.testing.state.get()).toMatchObject({ selectedId: null, mobileDetail: false, reworkOpen: false, reworkNote: '' });
+    // Simulate server rejection + rollback of i0 back to in_review.
+    client.push('issues:bucket', { bucket: 0 }, [i0, movedI1]);
+    rejectRework(new Error('network failed'));
+    await pendingRework;
+    await flush();
+    await flush();
+    expect(app.testing.state.get()).toMatchObject({ selectedId: 'i0', mobileDetail: true, reworkOpen: true, reworkNote: 'Button overlaps footer' });
   });
 
   test('shows an error toast with retry when lazy body-edit load fails', async () => {

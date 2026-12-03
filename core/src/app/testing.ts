@@ -165,7 +165,7 @@ export class TestingController {
   #reworkOpen = false;
   #reworkNote = '';
   #reworkFocusTick = 0;
-  #restoreRework: { id: IssueId; note: string } | null = null;
+  #restoreRework: { id: IssueId; note: string; openMobile: boolean } | null = null;
   #busy = false;
   #plansWatch: { teamId: Id<'teams'>; release: () => void; stop: () => void } | null = null;
   #detailWatch: { id: IssueId; unsub: () => void } | null = null;
@@ -424,12 +424,13 @@ export class TestingController {
     this.#queueIds = new Set(queue.map((q) => q.id));
 
     if (this.#restoreRework) {
-      const { id, note } = this.#restoreRework;
+      const { id, note, openMobile } = this.#restoreRework;
       if (queue.some((qItem) => qItem.id === id)) {
         this.#selectedId = id;
         this.#reworkOpen = true;
         this.#reworkNote = note;
         this.#reworkFocusTick++;
+        if (openMobile) this.#setMobileDetail(true);
         this.#restoreRework = null;
       } else {
         const live = this.app.store.get(id);
@@ -671,6 +672,7 @@ export class TestingController {
     }
     const { item } = active;
     const nextId = this.#nextIdAfter(item.id);
+    const wasMobileDetail = this.#mobileDetail;
     this.#busy = true;
     this.#recompute();
     try {
@@ -705,8 +707,9 @@ export class TestingController {
       }
       this.app.toasts.show(t('{key} sent back for rework', { key: item.key }));
     } catch (error) {
-      // Restore the typed note only for the original issue once it is back in the queue.
-      this.#restoreRework = { id: item.id, note: rawNote };
+      // Restore the typed note (and mobile detail if it was open) only for the original issue
+      // once rollback returns it to the queue.
+      this.#restoreRework = { id: item.id, note: rawNote, openMobile: wasMobileDetail };
       this.app.toasts.error(t('Rework not saved'), error);
     } finally {
       this.#busy = false;
