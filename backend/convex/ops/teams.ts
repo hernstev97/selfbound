@@ -124,6 +124,8 @@ export async function updateTeam(
     dormant?: boolean;
     wiki?: 'on' | 'only' | null;
     defaultModel?: ModelChoice | null;
+    decisions?: boolean;
+    testing?: boolean;
   },
 ) {
   assertCanManageTeams(actor);
@@ -152,12 +154,45 @@ export async function updateTeam(
     if (args.wiki === 'only') await assertNoOpenWork(ctx, team);
     patch.wiki = args.wiki ?? undefined;
   }
+  const effectiveWiki = args.wiki !== undefined ? (args.wiki ?? undefined) : team.wiki;
+  if (args.decisions !== undefined) patch.decisions = args.decisions ? true : undefined;
+  const effectiveTesting = args.testing !== undefined ? args.testing : team.testing === true;
+  if (effectiveWiki === 'only' && effectiveTesting) {
+    if (args.testing === true) invalid(`${team.key} is a knowledge-only team and has no issues for testing.`);
+    patch.testing = undefined;
+  } else if (args.testing !== undefined) {
+    patch.testing = args.testing ? true : undefined;
+  }
   if (args.defaultModel !== undefined) {
     const model = args.defaultModel === null ? undefined : await checkModel(ctx, args.defaultModel, { keep: team.defaultModel });
     if (!sameChoice(model, team.defaultModel)) patch.defaultModel = model;
   }
   await ctx.db.patch('teams', team._id, { ...patch, updatedAt: Date.now() });
   return { teamId: team._id };
+}
+
+/**
+ * Turns per-team acceptance areas (decisions, testing) on or off (SELF-117).
+ * Callable by both the owner (UI) and agents (MCP `update_team_features`).
+ */
+export async function setTeamFeatures(
+  ctx: MutationCtx,
+  _actor: Actor,
+  args: { teamId: Id<'teams'>; decisions?: boolean; testing?: boolean },
+) {
+  const team = await getTeam(ctx, args.teamId);
+  if (args.testing === true && team.wiki === 'only') {
+    invalid(`${team.key} is a knowledge-only team and has no issues for testing.`);
+  }
+  const patch: Partial<Doc<'teams'>> = {};
+  if (args.decisions !== undefined) patch.decisions = args.decisions ? true : undefined;
+  if (args.testing !== undefined) patch.testing = args.testing ? true : undefined;
+  const decisions = args.decisions !== undefined ? args.decisions : team.decisions === true;
+  const testing = args.testing !== undefined ? args.testing : team.testing === true;
+  if (Object.keys(patch).length > 0) {
+    await ctx.db.patch('teams', team._id, { ...patch, updatedAt: Date.now() });
+  }
+  return { teamId: team._id, key: team.key, name: team.name, decisions, testing };
 }
 
 /** New order: position in the list. Teams not in the list go to the end. */

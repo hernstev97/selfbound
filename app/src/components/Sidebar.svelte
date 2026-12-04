@@ -1,6 +1,6 @@
 <script lang="ts">
   import { pagePath, type Page, type SidebarTeam } from '@selfbound/core';
-  import { t } from '@selfbound/core/i18n';
+  import { t, tc } from '@selfbound/core/i18n';
   import { untrack } from 'svelte';
   import { app } from '../app-instance.ts';
   import { fromSlice } from '../slice.svelte.ts';
@@ -45,7 +45,7 @@
   const pullTitle = $derived(
     [sb.pulls.ready ? t('{count} ready to merge', { count: sb.pulls.ready }) : '', sb.pulls.failing ? t('{count} with failing checks', { count: sb.pulls.failing }) : ''].filter(Boolean).join(' · '),
   );
-  const teamPages = (key: string) => ({ triage: view('triage', key), issues: view('active', key), backlog: view('backlog', key), projects: { name: 'projects', team: key } as Page, roadmap: { name: 'roadmap', team: key, tab: 'release' } as Page, wiki: { name: 'wiki', team: key } as Page, settings: { name: 'settings', section: 'teams', sub: key } as Page });
+  const teamPages = (key: string) => ({ triage: view('triage', key), issues: view('active', key), backlog: view('backlog', key), projects: { name: 'projects', team: key } as Page, roadmap: { name: 'roadmap', team: key, tab: 'release' } as Page, decisions: { name: 'decisions', team: key } as Page, testing: { name: 'testing', team: key } as Page, wiki: { name: 'wiki', team: key } as Page, settings: { name: 'settings', section: 'teams', sub: key } as Page });
 
   // The list comes first on startup: the cards of the other teams follow one frame after the first
   // issues (after syncing when the store is empty). Otherwise startup would paint them in the same frame.
@@ -226,6 +226,18 @@
             <span class="icon mi ui-roadmap"></span><span class="label">{t('Roadmap')}</span>
           </a>
         {/if}
+        {#if team.testing}
+          <a class={['nav-item', sb.active === `team:${team.key}:testing` && 'active']} href={pagePath(tp.testing)} onclick={(e) => go(e, tp.testing)} data-flip="nav:{team.key}:testing" data-testid="nav-team-{team.key}-testing" title={tip(tc('area', 'Testing'), 'go.testing')}>
+            <span class="icon mi ui-testing"></span><span class="label">{tc('area', 'Testing')}</span>
+            {#if team.inReview > 0}<span class="count" data-testid="nav-team-{team.key}-testing-count">{team.inReview}</span>{/if}
+          </a>
+        {/if}
+        {/if}
+        {#if team.decisions}
+          <a class={['nav-item', sb.active === `team:${team.key}:decisions` && 'active']} href={pagePath(tp.decisions)} onclick={(e) => go(e, tp.decisions)} data-flip="nav:{team.key}:decisions" data-testid="nav-team-{team.key}-decisions" title={tip(t('Decisions'), 'go.decisions')}>
+            <span class="icon mi ui-decisions"></span><span class="label">{t('Decisions')}</span>
+            {#if team.openDecisions > 0}<span class="count" data-testid="nav-team-{team.key}-decisions-count">{team.openDecisions > 500 ? '500+' : team.openDecisions}</span>{/if}
+          </a>
         {/if}
         {#if team.wiki}
           <a class={['nav-item', sb.active === `team:${team.key}:wiki` && 'active']} href={pagePath(tp.wiki)} onclick={(e) => go(e, tp.wiki)} data-flip="nav:{team.key}:wiki" data-testid="nav-team-{team.key}-wiki" title={tip(t('Knowledge'), 'go.wiki')}>

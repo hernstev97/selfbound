@@ -83,6 +83,12 @@ export class KeyController {
       return;
     }
 
+    // "New decision" dialog: Esc closes it, otherwise page shortcuts stay silent.
+    if (app.decisionsLoaded()?.state.get().creating) {
+      if (combo === 'escape') return consume(e, () => app.decisions.closeCreate());
+      return;
+    }
+
     if (isEditable(e.target)) {
       const el = e.target as HTMLElement;
       if (el.dataset.role === 'quick') {
@@ -105,6 +111,7 @@ export class KeyController {
         if (app.detail.besideShown()) return app.detail.showBeside(null);
         if (app.detail.peekOpen.get()) return app.detail.togglePeek();
         if (app.prSplit.get()) return app.prSplit.set(null);
+        if (app.testingLoaded()?.state.get().reworkOpen) return app.testing.closeRework();
         if (app.nav.page.get().name === 'issue' || app.nav.page.get().name === 'pr') return app.closeIssue();
         if (app.nav.page.get().name === 'settings') return app.nav.toLastView();
         if (app.list.selectionCount.get() > 0) return app.list.clearSelection();

@@ -13,7 +13,7 @@ import type { App } from './index.ts';
 import { errorCode } from './toasts.ts';
 import { inInbox, unread } from '../inbox.ts';
 import { RELATION_LABEL, historyText } from './historyText.ts';
-import { BodyEditSession, type BodyEdit } from '../bodyEdit.ts';
+import type { BodyEdit, BodyEditSession } from '../bodyEdit.ts';
 
 /**
  * Split view: how long an entry must stay on the right before it counts as read. Skimming past
@@ -143,9 +143,10 @@ export class DetailController {
   #splitInbox = false;
   #readTimer: ReturnType<typeof setTimeout> | null = null;
   #readFor: IssueId | null = null;
-  /** Description editing (autosave, draft, conflict) */
-  readonly #body: BodyEditSession;
-  readonly desc: Slice<DescEdit>;
+  /** Description editing (autosave, draft, conflict), loaded on demand with the issue page */
+  #body: BodyEditSession | null = null;
+  #bodyLoading: Promise<BodyEditSession> | null = null;
+  readonly desc = new Slice<DescEdit>({ editing: false, text: '', base: 0, saving: false, dirty: false, conflict: null });
   /** Issue open on the detail page */
   #pageId: IssueId | null = null;
   /** Preview from the command menu or search */
@@ -158,19 +159,34 @@ export class DetailController {
   /** Older comments loaded on demand, per issue */
   #older = new Map<IssueId, { comments: DetailDoc['comments']; hasMore: boolean; loading: boolean }>();
 
-  constructor(private app: App) {
-    this.#body = new BodyEditSession({
-      draftKey,
-      save: (id, text, base) => this.app.store.setDescription(id as IssueId, text, base),
-      current: (id) => {
-        const doc = this.app.store.detail(id as IssueId);
-        return doc ? { markdown: doc.body.markdown, version: doc.body.version, by: actorName(doc.body.updatedBy, this.app.store.agents.get()) } : null;
+  constructor(private app: App) {}
+
+  /** Load description editing (`bodyEdit.ts`, own chunk). Called when IssuePage loads. */
+  loadBodyEdit(): Promise<BodyEditSession> {
+    if (this.#body) return Promise.resolve(this.#body);
+    this.#bodyLoading ??= import('../bodyEdit.ts').then(
+      ({ BodyEditSession }) => {
+        const body = new BodyEditSession({
+          draftKey,
+          save: (id, text, base) => this.app.store.setDescription(id as IssueId, text, base),
+          current: (id) => {
+            const doc = this.app.store.detail(id as IssueId);
+            return doc ? { markdown: doc.body.markdown, version: doc.body.version, by: actorName(doc.body.updatedBy, this.app.store.agents.get()) } : null;
+          },
+          errorCode,
+          onError: (error, retry) => this.app.toasts.error(t('Description not saved'), error, retry),
+          notify: (message) => this.app.toasts.show(message),
+        });
+        body.state.subscribe(() => this.desc.set(body.state.get()));
+        this.#body = body;
+        return body;
       },
-      errorCode,
-      onError: (error, retry) => this.app.toasts.error(t('Description not saved'), error, retry),
-      notify: (message) => this.app.toasts.show(message),
-    });
-    this.desc = this.#body.state;
+      (error: unknown) => {
+        this.#bodyLoading = null;
+        throw error;
+      },
+    );
+    return this.#bodyLoading;
   }
 
   target() {
@@ -516,39 +532,53 @@ export class DetailController {
   startEdit() {
     const s = this.state.get();
     if (!s || !s.body || s.pending) return;
-    this.#body.start(s.id, { markdown: s.body.markdown, version: s.body.version, by: s.body.updatedBy });
+    if (this.#body) {
+      this.#body.start(s.id, { markdown: s.body.markdown, version: s.body.version, by: s.body.updatedBy });
+      return;
+    }
+    const id = s.id;
+    void this.loadBodyEdit().then(
+      (body) => {
+        const cur = this.state.get();
+        if (!cur || cur.id !== id || !cur.body || cur.pending) return;
+        body.start(cur.id, { markdown: cur.body.markdown, version: cur.body.version, by: cur.body.updatedBy });
+      },
+      (error: unknown) => {
+        if (this.state.get()?.id === id) this.app.toasts.error(t('Editor not loaded'), error, () => this.startEdit());
+      },
+    );
   }
 
   input(text: string) {
-    this.#body.input(text);
+    this.#body?.input(text);
   }
 
   saveDescription() {
-    return this.#body.save();
+    return this.#body ? this.#body.save() : Promise.resolve(false);
   }
 
   /** Someone else's change arrives while the owner types → notice instead of overwriting. */
   #checkDescription(doc: DetailDoc) {
     const id = this.#target;
-    if (id) this.#body.check(id, { markdown: doc.body.markdown, version: doc.body.version, by: actorName(doc.body.updatedBy, this.app.store.agents.get()) });
+    if (id) this.#body?.check(id, { markdown: doc.body.markdown, version: doc.body.version, by: actorName(doc.body.updatedBy, this.app.store.agents.get()) });
   }
 
   /** Keep own version: save on top of the new version. */
   keepMine() {
-    this.#body.keepMine();
+    this.#body?.keepMine();
   }
 
   /** Take the other version; one's own stays in the clipboard. */
   takeTheirs() {
-    this.#body.takeTheirs();
+    this.#body?.takeTheirs();
   }
 
   finishEdit() {
-    return this.#body.finish();
+    return this.#body ? this.#body.finish() : Promise.resolve();
   }
 
   #endEdit(save: boolean) {
-    this.#body.end(save);
+    this.#body?.end(save);
   }
 
   // ---------------------------------------------------------------- Comments

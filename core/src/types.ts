@@ -86,6 +86,8 @@ export interface DetailDoc {
   sprints: { sprintId: SprintId; kind: SprintItemKind; addedAt: number; removedAt?: number; sprint: { _id: SprintId; number: number; name: string; state: SprintDoc['state'] } }[];
   /** Public card for the roadmap (SELF-113); null = none, missing in an older cache */
   publicCard?: { title: string | null; summary: string | null; image: string | null } | null;
+  /** Structured test steps and testing notes (SELF-117); null = none */
+  testPlan?: { steps: { id: string; text: string; done: boolean }[]; notes: string | null } | null;
 }
 
 export interface CommentDoc {

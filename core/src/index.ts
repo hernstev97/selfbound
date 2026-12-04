@@ -5,6 +5,8 @@ export type { HeaderState, ListMotion } from './app/list.ts';
 export type { DetailState, ActivityItem, DescEdit, RelationGroup, IssueBrief } from './app/detail.ts';
 export type { CreateState, Draft } from './app/create.ts';
 export type { WikiState, ArticleView, TrashEntry, WikiFilter, SourceInput } from './app/wiki.ts';
+export type { DecisionsState, DecisionView, DecisionFilter, DecisionId, CreateDecisionInput } from './app/decisions.ts';
+export type { TestingState, TestingQueueItem, TestingGroup, TestingActiveView, TestingScreenshot, TestingComment, TestingSessionItem } from './app/testing.ts';
 export type { BodyEdit } from './bodyEdit.ts';
 export type { PerfState } from './app/perf.ts';
 export { INBOX_SPLIT_DEFAULT, LIST_SPLIT_DEFAULT, SOUND_VOLUME_DEFAULT, type Theme, type FontSize, type PrefsState, type SidebarTeamSize } from './app/prefs.ts';

@@ -45,6 +45,10 @@
       <Lazy load={pages.projects} />
     {:else if shell.page === 'roadmap'}
       <Lazy load={pages.roadmap} />
+    {:else if shell.page === 'decisions'}
+      <Lazy load={pages.decisions} />
+    {:else if shell.page === 'testing'}
+      <Lazy load={pages.testing} />
     {:else if shell.page === 'wiki' || shell.page === 'article'}
       <Lazy load={pages.wiki} />
     {:else if shell.page === 'drafts'}

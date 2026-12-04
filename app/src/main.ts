@@ -102,8 +102,11 @@ function boot() {
       loadSound();
       loadPwa();
       loadLook();
-      // Sidebar count of the pull requests page: one small subscription, after the first list.
-      if (convexUrl) app.watchPullCounts();
+      // Sidebar counts of pull requests and open decisions: small subscriptions, after the first list.
+      if (convexUrl) {
+        app.watchPullCounts();
+        app.watchDecisionCounts();
+      }
       void dropLegacyDatabases();
     });
   }

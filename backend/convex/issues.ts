@@ -16,6 +16,7 @@ import * as inbox from './ops/inbox';
 import * as ops from './ops/issues';
 import { moveIssuesToTeam } from './ops/move';
 import { cardOf } from './ops/roadmap';
+import { testPlanOf } from './ops/testing';
 
 // ---------------------------------------------------------------- Read
 
@@ -68,7 +69,7 @@ export const detail = ownerQuery({
     const issue = await ctx.db.get('issues', id);
     if (!issue) return null;
     const identifier = teamKeys(ctx);
-    const [body, commentsPage, outgoing, incoming, links, history, sprintEntries, publicCard] = await Promise.all([
+    const [body, commentsPage, outgoing, incoming, links, history, sprintEntries, publicCard, testPlan] = await Promise.all([
       ctx.db
         .query('issueBodies')
         .withIndex('by_issue', (q) => q.eq('issueId', id))
@@ -96,6 +97,7 @@ export const detail = ownerQuery({
         .withIndex('by_issue', (q) => q.eq('issueId', id))
         .take(200),
       cardOf(ctx, id),
+      testPlanOf(ctx, id),
     ]);
     const brief = async (otherId: Id<'issues'>) => {
       const other = await ctx.db.get('issues', otherId);
@@ -148,6 +150,8 @@ export const detail = ownerQuery({
       sprints: sprints.sort((a, b) => a.addedAt - b.addedAt),
       // Public card for the roadmap (SELF-113): title, summary, image URL; null = none
       publicCard,
+      // Structured test steps and testing notes (SELF-117); null = none
+      testPlan,
     };
   },
 });

@@ -31,6 +31,14 @@ import {
   type StateType,
 } from '../shared/workflow';
 import { addCommentCore } from './comments';
+import {
+  createDecisionCore,
+  getDecisionDoc,
+  listDecisions as listDecisionsOp,
+  reopenDecisionCore,
+  resolveDecisionCore,
+  updateDecisionCore,
+} from './decisions';
 import { applyDescription, applyPatch, budgetWarnings, createIssuesCore, updateIssuesCore, type BudgetWarning } from './issues';
 import { listOpen } from './inbox';
 import { timeZoneOf } from './instance';
@@ -42,7 +50,8 @@ import { profileRow } from './profile';
 import { addRelationCore, relationsBetween, removeRelationCore } from './relations';
 import { modelRow } from './validate';
 import { cardOf, cardsOfTeam, setPublicCard, updateRoadmapSettings, type CardPatch } from './roadmap';
-import { createLabel, createLabelGroup, createProject, updateLabel, updateLabelGroup, updateProject } from './teams';
+import { createLabel, createLabelGroup, createProject, setTeamFeatures, updateLabel, updateLabelGroup, updateProject } from './teams';
+import { setTestPlan, testPlanOf } from './testing';
 import { periodRange, stageOfIssue, stageRank, type StageChoice } from '../shared/roadmap';
 import {
   addSourcesCore,
@@ -823,6 +832,7 @@ async function getIssueTool(ctx: QueryCtx, args: ToolArgs['get_issue']) {
     ...(previousIdentifiers.length ? { previousIdentifiers } : {}),
     public: issue.public === true,
     ...(await publicCardOut(ctx, id)),
+    ...(await testPlanOut(ctx, id)),
     description: { markdown: body?.markdown ?? '', version: body?.version ?? 0 },
     comments: await Promise.all(
       visibleComments
@@ -860,6 +870,16 @@ async function getIssueTool(ctx: QueryCtx, args: ToolArgs['get_issue']) {
 async function publicCardOut(ctx: QueryCtx, issueId: Id<'issues'>) {
   const card = await cardOf(ctx, issueId);
   return card ? { publicCard: card } : {};
+}
+
+/** Structured test plan (testing protocol, SELF-117), only when set. */
+async function testPlanOut(ctx: QueryCtx, issueId: Id<'issues'>) {
+  const plan = await testPlanOf(ctx, issueId);
+  if (!plan) return {};
+  return {
+    ...(plan.steps.length ? { testSteps: plan.steps } : {}),
+    ...(plan.notes ? { testingNotes: plan.notes } : {}),
+  };
 }
 
 /** Card fields of create_issues / update_issue as a patch for setPublicCard (empty = nothing to do). */
@@ -938,8 +958,174 @@ async function listTeams(ctx: QueryCtx, args: ToolArgs['list_teams']) {
   return {
     teams: teams
       .filter((t) => args.includeDormant !== false || !t.dormant)
-      .map((t) => ({ key: t.key, name: t.name, dormant: t.dormant, wiki: t.wiki ?? null, ...(t.previousKeys?.length ? { previousKeys: t.previousKeys } : {}) })),
+      .map((t) => ({
+        key: t.key,
+        name: t.name,
+        dormant: t.dormant,
+        wiki: t.wiki ?? null,
+        decisions: t.decisions === true,
+        testing: t.testing === true,
+        ...(t.previousKeys?.length ? { previousKeys: t.previousKeys } : {}),
+      })),
   };
+}
+
+async function updateTeamFeaturesTool(ctx: MutationCtx, actor: Actor, args: ToolArgs['update_team_features']) {
+  return await idempotent(ctx, actor, args.requestId, 'mcp.update_team_features', { ...args }, async () => {
+    const lookup = new Lookup(ctx);
+    const team = await lookup.teamByKey(args.team);
+    const result = await setTeamFeatures(ctx, actor, {
+      teamId: team._id,
+      decisions: args.decisions,
+      testing: args.testing,
+    });
+    return { team: result.key, name: result.name, decisions: result.decisions, testing: result.testing };
+  });
+}
+
+// ---------------------------------------------------------------- Decisions (SELF-117)
+
+function decisionIdOf(ctx: QueryCtx, raw: string): Id<'decisions'> {
+  const id = ctx.db.normalizeId('decisions', raw);
+  if (!id) fail('not_found', `Decision ${raw} not found.`, { id: raw });
+  return id;
+}
+
+const CONTEXT_PREVIEW_MAX = 1000;
+
+async function decisionOut(
+  ctx: QueryCtx,
+  lookup: Lookup,
+  d: Doc<'decisions'>,
+  opts: { fullContext: boolean },
+) {
+  const team = await lookup.team(d.teamId);
+  const project = await lookup.projectName(d.projectId);
+  const issueDoc = d.issueId ? await ctx.db.get('issues', d.issueId) : null;
+  const issue =
+    issueDoc && issueDoc.deletedAt === undefined
+      ? opts.fullContext
+        ? { identifier: await lookup.identifier(issueDoc), title: issueDoc.title, status: await lookup.statusName(issueDoc) }
+        : await lookup.identifier(issueDoc)
+      : undefined;
+  const chosen = d.chosenOptionId ? d.options.find((o) => o.id === d.chosenOptionId) : undefined;
+  const truncated = !opts.fullContext && d.context !== undefined && d.context.length > CONTEXT_PREVIEW_MAX;
+  return {
+    id: d._id,
+    team: team?.key ?? '?',
+    title: d.title,
+    status: d.status,
+    ...(d.context !== undefined
+      ? { context: truncated ? `${d.context.slice(0, CONTEXT_PREVIEW_MAX)}…` : d.context, ...(truncated ? { contextTruncated: true } : {}) }
+      : {}),
+    options: d.options,
+    ...(project ? { project } : {}),
+    ...(issue ? { issue } : {}),
+    ...(d.chosenOptionId ? { chosenOptionId: d.chosenOptionId, ...(chosen ? { chosenOptionLabel: chosen.label } : {}) } : {}),
+    ...(d.customAnswer ? { customAnswer: d.customAnswer } : {}),
+    ...(d.note ? { note: d.note } : {}),
+    createdBy: await lookup.actorName(d.createdBy),
+    createdAt: iso(d.createdAt),
+    updatedAt: iso(d.updatedAt),
+    ...(d.decidedAt !== undefined ? { decidedAt: iso(d.decidedAt) } : {}),
+    ...(d.decidedBy ? { decidedBy: await lookup.actorName(d.decidedBy) } : {}),
+  };
+}
+
+async function listDecisionsTool(ctx: QueryCtx, args: ToolArgs['list_decisions']) {
+  const lookup = new Lookup(ctx);
+  const team = args.team ? await lookup.teamByKey(args.team) : undefined;
+  let projectId: Id<'projects'> | undefined;
+  if (args.project) {
+    if (team) projectId = await lookup.projectId(team, args.project);
+    else {
+      const matches = (await lookup.projects()).filter((p) => p.name.toLowerCase() === args.project!.trim().toLowerCase());
+      if (matches.length === 0) fail('not_found', `Unknown project "${args.project}". Call list_projects for valid names.`, { project: args.project });
+      if (matches.length > 1) fail('invalid', `Project "${args.project}" exists in several teams; pass \`team\` too.`, { project: args.project });
+      projectId = matches[0]!._id;
+    }
+  }
+  const issueId = args.issue ? (await issueByIdentifier(ctx, args.issue))._id : undefined;
+  const { decisions, openCount, openCountCapped, more } = await listDecisionsOp(ctx, {
+    teamId: team?._id,
+    status: args.status,
+    projectId,
+    issueId,
+    limit: args.limit ?? 50,
+  });
+  return {
+    count: decisions.length,
+    openCount,
+    ...(openCountCapped ? { openCountCapped: true } : {}),
+    ...(more ? { more: true } : {}),
+    decisions: await Promise.all(decisions.map((d) => decisionOut(ctx, lookup, d, { fullContext: false }))),
+  };
+}
+
+async function getDecisionTool(ctx: QueryCtx, args: ToolArgs['get_decision']) {
+  const lookup = new Lookup(ctx);
+  const decision = await getDecisionDoc(ctx, decisionIdOf(ctx, args.id));
+  return await decisionOut(ctx, lookup, decision, { fullContext: true });
+}
+
+async function createDecisionTool(ctx: MutationCtx, actor: Actor, args: ToolArgs['create_decision']) {
+  return await idempotent(ctx, actor, args.requestId, 'mcp.create_decision', { ...args }, async () => {
+    const lookup = new Lookup(ctx);
+    const team = await lookup.teamByKey(args.team);
+    const projectId = args.project ? await lookup.projectId(team, args.project) : undefined;
+    const issueId = args.issue ? (await issueByIdentifier(ctx, args.issue))._id : undefined;
+    const { decisionId } = await createDecisionCore(
+      ctx,
+      actor,
+      { teamId: team._id, title: args.title, context: args.context, options: args.options, projectId, issueId },
+      Date.now(),
+    );
+    const doc = await getDecisionDoc(ctx, decisionId);
+    return await decisionOut(ctx, lookup, doc, { fullContext: true });
+  });
+}
+
+async function updateDecisionTool(ctx: MutationCtx, actor: Actor, args: ToolArgs['update_decision']) {
+  return await idempotent(ctx, actor, args.requestId, 'mcp.update_decision', { ...args }, async () => {
+    const lookup = new Lookup(ctx);
+    const current = await getDecisionDoc(ctx, decisionIdOf(ctx, args.id));
+    const team = (await lookup.team(current.teamId))!;
+    const projectId = args.project === undefined ? undefined : args.project === null ? null : await lookup.projectId(team, args.project);
+    const issueId = args.issue === undefined ? undefined : args.issue === null ? null : (await issueByIdentifier(ctx, args.issue))._id;
+    await updateDecisionCore(
+      ctx,
+      actor,
+      { id: current._id, title: args.title, context: args.context, options: args.options, projectId, issueId },
+      Date.now(),
+    );
+    const doc = await getDecisionDoc(ctx, current._id);
+    return await decisionOut(ctx, lookup, doc, { fullContext: true });
+  });
+}
+
+async function resolveDecisionTool(ctx: MutationCtx, actor: Actor, args: ToolArgs['resolve_decision']) {
+  return await idempotent(ctx, actor, args.requestId, 'mcp.resolve_decision', { ...args }, async () => {
+    const lookup = new Lookup(ctx);
+    const id = decisionIdOf(ctx, args.id);
+    await resolveDecisionCore(
+      ctx,
+      actor,
+      { id, status: args.status, chosenOptionId: args.chosenOptionId, customAnswer: args.customAnswer, note: args.note },
+      Date.now(),
+    );
+    const doc = await getDecisionDoc(ctx, id);
+    return await decisionOut(ctx, lookup, doc, { fullContext: true });
+  });
+}
+
+async function reopenDecisionTool(ctx: MutationCtx, actor: Actor, args: ToolArgs['reopen_decision']) {
+  return await idempotent(ctx, actor, args.requestId, 'mcp.reopen_decision', { ...args }, async () => {
+    const lookup = new Lookup(ctx);
+    const id = decisionIdOf(ctx, args.id);
+    await reopenDecisionCore(ctx, actor, id, Date.now());
+    const doc = await getDecisionDoc(ctx, id);
+    return await decisionOut(ctx, lookup, doc, { fullContext: true });
+  });
 }
 
 async function listProjects(ctx: QueryCtx, args: ToolArgs['list_projects']) {
@@ -1634,6 +1820,10 @@ export async function runReadTool(ctx: QueryCtx, tool: ToolName, args: unknown, 
       return await listStatuses(ctx, args as ToolArgs['list_statuses']);
     case 'list_inbox':
       return await listInboxTool(ctx, args as ToolArgs['list_inbox']);
+    case 'list_decisions':
+      return await listDecisionsTool(ctx, args as ToolArgs['list_decisions']);
+    case 'get_decision':
+      return await getDecisionTool(ctx, args as ToolArgs['get_decision']);
     case 'get_roadmap':
       return await getRoadmapTool(ctx, args as ToolArgs['get_roadmap']);
     case 'list_models':
@@ -1691,8 +1881,12 @@ async function createIssuesToolCore(ctx: MutationCtx, actor: Actor, args: ToolAr
   const created = [];
   const cleared = [];
   for (const [i, { id, identifier, clearedPriority }] of result.issues.entries()) {
-    const card = cardPatchOf(args.issues[i]!);
+    const input = args.issues[i]!;
+    const card = cardPatchOf(input);
     if (Object.keys(card).length) await setPublicCard(ctx, actor, { id, ...card }, Date.now(), args.requestId);
+    if (input.testSteps !== undefined || input.testingNotes !== undefined) {
+      await setTestPlan(ctx, actor, { id, steps: input.testSteps, notes: input.testingNotes }, Date.now(), args.requestId);
+    }
     const issue = await ctx.db.get('issues', id);
     if (!issue) continue;
     const brief = await lookup.brief(issue);
@@ -1812,6 +2006,11 @@ async function updateIssueTool(ctx: MutationCtx, actor: Actor, args: ToolArgs['u
       const result = await setPublicCard(ctx, actor, { id: issue._id, ...card }, now, args.requestId);
       for (const field of result.changed) changed.push(`public${field[0]!.toUpperCase()}${field.slice(1)}`);
     }
+    const hasTestPatch = args.testSteps !== undefined || args.testingNotes !== undefined;
+    if (hasTestPatch) {
+      const result = await setTestPlan(ctx, actor, { id: issue._id, steps: args.testSteps, notes: args.testingNotes }, now, args.requestId);
+      changed.push(...result.changed);
+    }
 
     let descriptionVersion: number | undefined;
     if (args.description !== undefined) {
@@ -1856,6 +2055,7 @@ async function updateIssueTool(ctx: MutationCtx, actor: Actor, args: ToolArgs['u
       warnings,
       issue: await lookup.brief(after),
       ...(Object.keys(card).length ? await publicCardOut(ctx, issue._id) : {}),
+      ...(hasTestPatch ? await testPlanOut(ctx, issue._id) : {}),
     };
   });
 }
@@ -2097,6 +2297,16 @@ export async function runWriteTool(ctx: MutationCtx, actor: Actor, tool: ToolNam
       return await updateLabelTool(ctx, actor, args as ToolArgs['update_label']);
     case 'update_roadmap':
       return await updateRoadmapTool(ctx, actor, args as ToolArgs['update_roadmap']);
+    case 'update_team_features':
+      return await updateTeamFeaturesTool(ctx, actor, args as ToolArgs['update_team_features']);
+    case 'create_decision':
+      return await createDecisionTool(ctx, actor, args as ToolArgs['create_decision']);
+    case 'update_decision':
+      return await updateDecisionTool(ctx, actor, args as ToolArgs['update_decision']);
+    case 'resolve_decision':
+      return await resolveDecisionTool(ctx, actor, args as ToolArgs['resolve_decision']);
+    case 'reopen_decision':
+      return await reopenDecisionTool(ctx, actor, args as ToolArgs['reopen_decision']);
     default:
       return fail('invalid', `${tool} is not a write tool.`);
   }

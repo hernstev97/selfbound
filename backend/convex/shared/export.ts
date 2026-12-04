@@ -22,6 +22,8 @@ export const EXPORT_TABLES = [
   'labels',
   'issues',
   'publicCards',
+  'issueTests',
+  'decisions',
   'identifierAliases',
   'issueBodies',
   'bodyRevisions',

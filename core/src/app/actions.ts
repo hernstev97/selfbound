@@ -11,7 +11,7 @@ import type { Issue, IssueId, PaletteKind, Status } from '../types.ts';
 import { VIEWS, addTarget, planSprint } from '../views.ts';
 import type { App } from './index.ts';
 
-export type ActionSection = 'Issue' | 'Selection' | 'Navigation' | 'View' | 'General' | 'Triage' | 'Inbox' | 'Sprint' | 'Wiki' | 'Roadmap';
+export type ActionSection = 'Issue' | 'Selection' | 'Navigation' | 'View' | 'General' | 'Triage' | 'Inbox' | 'Sprint' | 'Wiki' | 'Roadmap' | 'Decisions' | 'Testing';
 
 /** Display name of each section (command menu, keyboard help). */
 export const SECTION_LABEL: Record<ActionSection, string> = translated({
@@ -25,6 +25,8 @@ export const SECTION_LABEL: Record<ActionSection, string> = translated({
   Sprint: 'Sprint',
   Wiki: 'Knowledge',
   Roadmap: 'Roadmap',
+  Decisions: 'Decisions',
+  Testing: 'Testing protocol',
 });
 
 export interface Action {
@@ -128,6 +130,30 @@ function goRoadmap(a: App) {
     return;
   }
   a.nav.go({ name: 'roadmap', team: team.key, tab: 'release' });
+}
+
+/** Decisions of the team in context (else of the current team); a hint if it is off. */
+function goDecisions(a: App) {
+  const key = a.contextTeam() ?? a.currentTeam();
+  const team = a.store.meta.get()?.teams.find((x) => x.key === key);
+  if (!team) return;
+  if (!team.decisions) {
+    a.toasts.show(t('{team} has no decisions area yet. Turn it on in the team settings.', { team: team.name }), { label: t('Settings'), run: () => a.openTeamSettings(team.key) });
+    return;
+  }
+  a.nav.go({ name: 'decisions', team: team.key });
+}
+
+/** Testing protocol of the team in context (else of the current team); a hint if it is off. */
+function goTesting(a: App) {
+  const key = a.contextTeam() ?? a.currentTeam();
+  const team = a.store.meta.get()?.teams.find((x) => x.key === key);
+  if (!team) return;
+  if (!team.testing || team.wiki === 'only') {
+    a.toasts.show(t('{team} has no testing protocol yet. Turn it on in the team settings.', { team: team.name }), { label: t('Settings'), run: () => a.openTeamSettings(team.key) });
+    return;
+  }
+  a.nav.go({ name: 'testing', team: team.key });
 }
 
 /** Make the targets public or private (the first one decides). */
@@ -318,6 +344,8 @@ export const ACTIONS: Action[] = [
   { id: 'go.active', label: msg('Go to: Active issues'), section: 'Navigation', keys: ['g e'], icon: 'active', keywords: 'active aktiv', run: (a) => a.nav.goView({ kind: 'active', team: a.contextTeam() }) },
   { id: 'go.backlog', label: msg('Go to: Backlog'), section: 'Navigation', keys: ['g b'], icon: 'backlog', keywords: 'backlog', run: (a) => a.nav.goView({ kind: 'backlog', team: a.contextTeam() }) },
   { id: 'go.roadmap', label: msg('Go to: Roadmap'), section: 'Navigation', keys: ['g r'], icon: 'roadmap', keywords: 'roadmap release fahrplan etappen stages milestones meilensteine fortschritt timeline zeitachse', run: (a) => goRoadmap(a) },
+  { id: 'go.decisions', label: msg('Go to: Decisions'), section: 'Navigation', keys: ['g d'], icon: 'decisions', keywords: 'decisions entscheidungen abnahme review options fragen questions choices', run: (a) => goDecisions(a) },
+  { id: 'go.testing', label: msg('Go to: Testing'), section: 'Navigation', keys: ['g q'], icon: 'testing', keywords: 'testing testprotokoll qa abnahme prüfung review verify steps screenshots', run: (a) => goTesting(a) },
   { id: 'go.wiki', label: msg('Go to: Knowledge'), section: 'Navigation', keys: ['g w'], icon: 'wiki', keywords: 'wissen wiki doku dokumentation docs documentation knowledge seiten pages', run: (a) => goWiki(a) },
   { id: 'go.sprint', label: msg('Go to: Sprint'), section: 'Navigation', keys: ['g s'], icon: 'sprint', keywords: 'sprint cycle', run: (a) => a.nav.goView({ kind: 'sprint', team: null }) },
   { id: 'team.switch', label: msg('Switch team …'), section: 'Navigation', keys: ['o t'], icon: 'team', keywords: 'team wechseln switch current aktuelles', run: (a) => a.palette.open('switchTeam') },

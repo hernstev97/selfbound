@@ -41,6 +41,13 @@ describe('tool definitions', () => {
       add_comment: false,
       add_relations: false,
       remove_relations: false,
+      update_team_features: false,
+      list_decisions: true,
+      get_decision: true,
+      create_decision: false,
+      update_decision: false,
+      resolve_decision: false,
+      reopen_decision: false,
     });
     // Adding never destroys; removing does.
     const tool = (name: string) => TOOLS.find((t) => t.name === name)!;
@@ -59,11 +66,15 @@ describe('tool definitions', () => {
     type Node = { properties?: Record<string, Node>; items?: Node; description?: string };
     const fields: [string, string[]][] = [
       ['create_issues', ['issues', 'description']],
+      ['create_issues', ['issues', 'testingNotes']],
       ['update_issue', ['description']],
+      ['update_issue', ['testingNotes']],
       ['add_comment', ['body']],
       ['create_article', ['markdown']],
       ['update_article', ['markdown']],
       ['update_article', ['append']],
+      ['create_decision', ['context']],
+      ['update_decision', ['context']],
     ];
     for (const [tool, path] of fields) {
       const field = path.reduce((n, key) => n.properties![key]!.items ?? n.properties![key]!, TOOLS.find((t) => t.name === tool)!.inputSchema as Node);
@@ -147,7 +158,7 @@ describe('argument validation', () => {
       }),
     );
     expect(bad).toEqual([
-      'issues[0].assignee: unknown field (allowed: team, title, description, status, priority, labels, project, estimate, dueDate, parent, model, public, publicTitle, publicSummary, publicImage)',
+      'issues[0].assignee: unknown field (allowed: team, title, description, status, priority, labels, project, estimate, dueDate, parent, model, public, publicTitle, publicSummary, publicImage, testSteps, testingNotes)',
       'issues[0].team: "K" is not a team key like "ACME"',
       'issues[0].title: must be at least 1 character long',
       'issues[0].priority: "critical" is not a priority (0-4 or none/urgent/high/medium/low)',

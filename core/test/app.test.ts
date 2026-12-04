@@ -234,6 +234,7 @@ describe('description with version check', () => {
     expect(app.detail.pageId()).toBe('i0');
     const detail = (version: number, markdown: string, by: object) => ({ id: 'i0', identifier: 'ACME-1', body: { markdown, version, updatedAt: 1, updatedBy: by }, comments: [], relations: [], pullRequests: [], history: [], sprints: [] });
     client.push('issues:detail', { id: 'i0' }, detail(1, 'Old', { kind: OWNER_KIND }));
+    await app.detail.loadBodyEdit();
     app.detail.startEdit();
     app.detail.input('My new text');
     client.push('issues:detail', { id: 'i0' }, detail(2, 'Text from the agent', { kind: 'agent', agentId: 'a1' }));
@@ -256,6 +257,7 @@ describe('description with version check', () => {
     app.nav.go({ name: 'issue', key: 'ACME-1' });
     const detail = (version: number, markdown: string) => ({ id: 'i0', identifier: 'ACME-1', body: { markdown, version, updatedAt: 1, updatedBy: { kind: OWNER_KIND } }, comments: [], relations: [], pullRequests: [], history: [], sprints: [] });
     client.push('issues:detail', { id: 'i0' }, detail(1, 'Old'));
+    await app.detail.loadBodyEdit();
     app.detail.startEdit();
     app.detail.input('New');
     let resolve!: (v: unknown) => void;
@@ -278,6 +280,7 @@ describe('description: Done while a save runs', () => {
     app.nav.go({ name: 'issue', key: 'ACME-1' });
     const detail = (version: number, markdown: string) => ({ id: 'i0', identifier: 'ACME-1', body: { markdown, version, updatedAt: 1, updatedBy: { kind: OWNER_KIND } }, comments: [], relations: [], pullRequests: [], history: [], sprints: [] });
     client.push('issues:detail', { id: 'i0' }, detail(1, 'Old'));
+    await app.detail.loadBodyEdit();
     app.detail.startEdit();
     app.detail.input('First version');
     let resolve!: (v: unknown) => void;
@@ -313,6 +316,8 @@ describe('description by keyboard', () => {
     const e = key('e');
     app.keys.onKeyDown(e);
     expect(e.preventDefault).toHaveBeenCalled();
+    await app.detail.loadBodyEdit();
+    await flush();
     expect(app.detail.desc.get()).toMatchObject({ editing: true, text: 'Old' });
     // Already editing: not again in the command menu.
     expect(actionById('issue.editDescription')!.when!(app)).toBe(false);

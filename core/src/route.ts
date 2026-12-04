@@ -36,6 +36,8 @@ export type Page =
   | { name: 'projects'; team: string }
   | { name: 'wiki'; team: string }
   | { name: 'roadmap'; team: string; tab: RoadmapTab }
+  | { name: 'decisions'; team: string; id?: string }
+  | { name: 'testing'; team: string; key?: string }
   | { name: 'article'; id: string }
   | { name: 'drafts' }
   | { name: 'sprints' }
@@ -121,6 +123,8 @@ export function parsePath(pathname: string): Page {
     if (c === 'projects') return { name: 'projects', team };
     if ((c === 'wiki' || c === 'wissen') && !d) return { name: 'wiki', team };
     if (c === 'roadmap' && (!d || d === 'progress') && !e) return { name: 'roadmap', team, tab: d === 'progress' ? 'progress' : 'release' };
+    if (c === 'decisions' && !e) return d ? { name: 'decisions', team, id: d } : { name: 'decisions', team };
+    if (c === 'testing' && !e) return d ? { name: 'testing', team, key: d.toUpperCase() } : { name: 'testing', team };
     if (c === 'project' && d) return { name: 'view', view: { kind: 'project', team, project: d } };
     const kind = TEAM_TABS[c ?? ''];
     if (kind) return { name: 'view', view: { kind, team } };
@@ -155,6 +159,10 @@ export function pagePath(page: Page): string {
       return `/team/${page.team}/wiki`;
     case 'roadmap':
       return page.tab === 'progress' ? `/team/${page.team}/roadmap/progress` : `/team/${page.team}/roadmap`;
+    case 'decisions':
+      return page.id ? `/team/${page.team}/decisions/${encodeURIComponent(page.id)}` : `/team/${page.team}/decisions`;
+    case 'testing':
+      return page.key ? `/team/${page.team}/testing/${encodeURIComponent(page.key)}` : `/team/${page.team}/testing`;
     case 'article':
       return `/wiki/${encodeURIComponent(page.id)}`;
     case 'drafts':
@@ -265,7 +273,7 @@ export function withCurrentTeamKeys(page: Page, current: (key: string) => string
     const team = current(page.view.team);
     return team === page.view.team ? page : { ...page, view: { ...page.view, team } };
   }
-  if (page.name === 'projects' || page.name === 'wiki' || page.name === 'roadmap') {
+  if (page.name === 'projects' || page.name === 'wiki' || page.name === 'roadmap' || page.name === 'decisions' || page.name === 'testing') {
     const team = current(page.team);
     return team === page.team ? page : { ...page, team };
   }

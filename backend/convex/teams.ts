@@ -40,6 +40,8 @@ export const update = ownerWriteMutation({
     dormant: v.optional(v.boolean()),
     wiki: v.optional(v.union(v.literal('on'), v.literal('only'), v.null())),
     defaultModel: v.optional(v.union(modelChoiceValidator, v.null())),
+    decisions: v.optional(v.boolean()),
+    testing: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => await ops.updateTeam(ctx, ctx.actor, args),
 });

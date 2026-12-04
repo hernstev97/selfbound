@@ -25,6 +25,7 @@ import type { ModelChoice } from '../shared/models';
 import { defaultState, statusOfState } from '../shared/workflow';
 import { insertBody, writeBody } from './bodies';
 import { syncFileRefs } from './files';
+import { unlinkIssueDecisions } from './decisions';
 import { purgeCard } from './roadmap';
 import { dropLinksTo, syncArticleLinks } from './links';
 import { record } from './history';
@@ -573,6 +574,12 @@ export async function purgeIssue(ctx: MutationCtx, issue: Doc<'issues'>, now: nu
   ];
   for (const row of texts) await syncFileRefs(ctx, row._id, null, now);
   await purgeCard(ctx, id, now);
+  const testPlan = await ctx.db.query('issueTests').withIndex('by_issue', (q) => q.eq('issueId', id)).unique();
+  if (testPlan) {
+    await syncFileRefs(ctx, testPlan._id, null, now);
+    await ctx.db.delete('issueTests', testPlan._id);
+  }
+  await unlinkIssueDecisions(ctx, id);
   // Links to knowledge pages from the description and comments, and links from pages to the issue.
   const linkRows = await ctx.db
     .query('articleLinks')

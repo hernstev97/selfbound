@@ -50,9 +50,9 @@ Responses are lean: identifier, title, status (name within the team) and `status
 |---|---|---|---|
 | `search_issues` | read | Full text over title and description (search indexes). Descriptions only if title matches are not enough, and only their beginning (8000 characters, table `bodySearch`) | `q`, `team?`, `includeClosed?` (default true), `model?`, `limit?` ≤ 50 |
 | `list_issues` | read | Lists with filters, sorted by priority, then due date | `filter?`, `team?`, `status?[]`, `label?`, `project?`, `model?`, `dueWithinDays?` (7), `snoozed?`, `public?`, `limit?` ≤ 100 |
-| `get_issue` | read | One issue with description (and its version), comments, relations (at most 200 per direction, else `relationsTruncated`), sub-issues, PRs, last 20 history entries; `reviewedByOwner` and the deprecated `reviewedBySteven` (see Permissions) | `identifier` (old identifiers work too) or `id` |
-| `create_issues` | write | 1–50 issues in one transaction | `requestId`, `issues[]: { team, title, description?, status?, priority?, labels?, project?, estimate?, dueDate?, parent?, model?, public?, publicTitle?, publicSummary?, publicImage? }` |
-| `update_issue` | write | Change fields of one issue, including `public` and the public card (`publicTitle`, `publicSummary`, `publicImage`; null removes one) | `identifier`, fields, `expected?` (also `public`), `description` + `expectedDescriptionVersion`, `requestId?` |
+| `get_issue` | read | One issue with description (and its version), comments, relations (at most 200 per direction, else `relationsTruncated`), sub-issues, PRs, `testSteps` / `testingNotes` (when set), last 20 history entries; `reviewedByOwner` and the deprecated `reviewedBySteven` (see Permissions) | `identifier` (old identifiers work too) or `id` |
+| `create_issues` | write | 1–50 issues in one transaction | `requestId`, `issues[]: { team, title, description?, status?, priority?, labels?, project?, estimate?, dueDate?, parent?, model?, public?, publicTitle?, publicSummary?, publicImage?, testSteps?, testingNotes? }` |
+| `update_issue` | write | Change fields of one issue, including `public`, public card, and `testSteps`/`testingNotes` (null clears) | `identifier`, fields, `expected?` (also `public`), `description` + `expectedDescriptionVersion`, `requestId?` |
 | `set_status` | write | Status for 1–50 issues | `identifiers[]`, `status`, `requestId?` |
 | `list_statuses` | read | Statuses per team in workflow order: name, type, key, default | `team?` |
 | `list_models` | read | The enabled models with `efforts`, `speeds` (`standard` first), `context`, `output`, `releaseDate`; the team defaults; a note on the resolution order | `provider?` |
@@ -63,7 +63,14 @@ Responses are lean: identifier, title, status (name within the team) and `status
 | `remove_relations` | write | Remove 1–50 relations of one issue, given as `get_issue` lists them | `identifier`, `relations[]: { type, identifier, title?, status? }` (the last two ignored), `requestId?` |
 | `upload_image` | write | Upload an image (base64 or data URL) and get `url`, a ready `markdown` line, `contentType`, `size` | `data`, `filename` (alt text of the Markdown line) |
 | `get_current_sprint` | read | Active sprint (otherwise the next planned one): goal, date range, points done/total, planned and added late | – |
-| `list_teams` | read | Teams with key, name, dormant flag, `wiki`; a renamed team also `previousKeys` | `includeDormant?` (default true) |
+| `list_teams` | read | Teams with key, name, dormant flag, `wiki`, `decisions`, `testing`; a renamed team also `previousKeys` | `includeDormant?` (default true) |
+| `update_team_features` | write | Independently toggle a team's acceptance areas (`decisions`, `testing`); `testing: true` is refused on `wiki: "only"` teams | `team`, `decisions?`, `testing?` |
+| `list_decisions` | read | List decisions with filters, sorted by `updatedAt` desc, plus `openCount` | `team?`, `status?`, `project?`, `issue?`, `limit?` ≤ 100 |
+| `get_decision` | read | Full decision with Markdown context, options, outcome (`chosenOptionId`, `customAnswer`, `note`) and linked issue brief | `id` |
+| `create_decision` | write | Create an open decision in a team with `decisions: true` | `requestId`, `team`, `title`, `context?`, `options?[]`, `project?`, `issue?` |
+| `update_decision` | write | Update title, context, options, project or linked issue of a decision | `id`, fields, `requestId?` |
+| `resolve_decision` | write | Resolve a decision as `decided` (`chosenOptionId` or `customAnswer`, optional `note`) or `dismissed` | `id`, `status?`, `chosenOptionId?`, `customAnswer?`, `note?`, `requestId?` |
+| `reopen_decision` | write | Reopen a decided or dismissed decision back to `open` | `id`, `requestId?` |
 | `list_projects` | read | Projects with team, state, position, goal (`description`), `readyWhen`, `period`, `hue` and `progress` (total without canceled, open, started, done, canceled, public, points total/done; counted through `by_project`) | `team?`, `includeClosed?` |
 | `list_labels` | read | Labels with group (single choice?), scope (workspace/team), `hue` and `position` within the group | `team?` |
 | `create_project` | write | Project in a team with the roadmap fields; a name already used in the team is refused | `requestId`, `team`, `name`, `description?`, `readyWhen?`, `state?`, `period?` (`2027-Q1`, `2027-03`), `hue?`, `position?` |
