@@ -15,8 +15,8 @@ importers:
   .:
     devDependencies:
       convex:
-        specifier: 1.46.0
-        version: 1.46.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
+        specifier: 1.48.0
+        version: 1.48.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
 
   app:
     dependencies:
@@ -81,8 +81,8 @@ importers:
         specifier: 0.2.0
         version: 0.2.0(react@19.3.0)
       convex:
-        specifier: 1.46.0
-        version: 1.46.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
+        specifier: 1.48.0
+        version: 1.48.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
       dompurify:
         specifier: 3.4.17
         version: 3.4.17
@@ -163,11 +163,11 @@ importers:
   backend:
     dependencies:
       convex:
-        specifier: 1.46.0
-        version: 1.46.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
+        specifier: 1.48.0
+        version: 1.48.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
       convex-helpers:
         specifier: 0.1.128
-        version: 0.1.128(convex@1.46.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6))(hono@4.13.13)(react@19.3.0)(typescript@7.0.2)(zod@4.6.5)
+        version: 0.1.128(convex@1.48.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6))(hono@4.13.13)(react@19.3.0)(typescript@7.0.2)(zod@4.6.5)
       fractional-indexing:
         specifier: 4.0.0
         version: 4.0.0
@@ -183,7 +183,7 @@ importers:
         version: 24.19.1
       convex-test:
         specifier: 0.0.61
-        version: 0.0.61(convex@1.46.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6))
+        version: 0.0.61(convex@1.48.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6))
       graphql:
         specifier: 17.0.2
         version: 17.0.2
@@ -206,8 +206,8 @@ importers:
         specifier: workspace:*
         version: link:../backend
       convex:
-        specifier: 1.46.0
-        version: 1.46.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
+        specifier: 1.48.0
+        version: 1.48.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
       fractional-indexing:
         specifier: 4.0.0
         version: 4.0.0
@@ -252,8 +252,8 @@ importers:
         specifier: workspace:*
         version: link:../backend
       convex:
-        specifier: 1.46.0
-        version: 1.46.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
+        specifier: 1.48.0
+        version: 1.48.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
     devDependencies:
       '@types/node':
         specifier: ^24.19.1
@@ -271,8 +271,8 @@ importers:
         specifier: workspace:*
         version: link:../backend
       convex:
-        specifier: 1.46.0
-        version: 1.46.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
+        specifier: 1.48.0
+        version: 1.48.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
     devDependencies:
       '@types/node':
         specifier: ^24.19.1
@@ -1845,8 +1845,8 @@ packages:
     peerDependencies:
       convex: ^1.43.0
 
-  convex@1.46.0:
-    resolution: {integrity: sha512-dhBwDQTZDOhi5SUGAX17EWNehCdNq6/UFrSL0eLZuGfMkdsQbCVWVRZCzbZ5CF+/pgvoGxtApbEoTSipqL4JTw==}
+  convex@1.48.0:
+    resolution: {integrity: sha512-M9jEgTvCN8ziP/VgQQUH+j0ijM7g+NmQd8tFlvETK8/HMC/aaqHZwcu4hBO30X5DV2VIyYK4mOoLQGIb1766ew==}
     engines: {node: '>=20.0.0', npm: '>=7.0.0'}
     hasBin: true
     peerDependencies:
@@ -4974,20 +4974,20 @@ snapshots:
 
   convert-source-map@1.9.0: {}
 
-  convex-helpers@0.1.128(convex@1.46.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6))(hono@4.13.13)(react@19.3.0)(typescript@7.0.2)(zod@4.6.5):
+  convex-helpers@0.1.128(convex@1.48.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6))(hono@4.13.13)(react@19.3.0)(typescript@7.0.2)(zod@4.6.5):
     dependencies:
-      convex: 1.46.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
+      convex: 1.48.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
     optionalDependencies:
       hono: 4.13.13
       react: 19.3.0
       typescript: 7.0.2
       zod: 4.6.5
 
-  convex-test@0.0.61(convex@1.46.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)):
+  convex-test@0.0.61(convex@1.48.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)):
     dependencies:
-      convex: 1.46.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
+      convex: 1.48.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6)
 
-  convex@1.46.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6):
+  convex@1.48.0(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6):
     dependencies:
       esbuild: 0.27.0
       prettier: 3.9.9
