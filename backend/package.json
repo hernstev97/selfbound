@@ -16,7 +16,7 @@
     "test:integration": "node test/integration/run.mjs"
   },
   "dependencies": {
-    "convex": "1.46.0",
+    "convex": "1.48.0",
     "convex-helpers": "0.1.128",
     "fractional-indexing": "4.0.0"
   },
