@@ -13,7 +13,7 @@
   "dependencies": {
     "@leeoniya/ufuzzy": "1.0.19",
     "@selfbound/backend": "workspace:*",
-    "convex": "1.46.0",
+    "convex": "1.48.0",
     "fractional-indexing": "4.0.0"
   },
   "devDependencies": {
