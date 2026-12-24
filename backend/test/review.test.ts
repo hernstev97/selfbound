@@ -393,6 +393,8 @@ describe('testing protocol (UI ops + MCP)', () => {
     await owner.mutation(api.issues.moveTeam, { ids: [firstId], teamId: f.nova });
     expect(await owner.query(api.testing.plans, { teamId: f.orb })).toEqual([]);
     expect(await owner.query(api.testing.plans, { teamId: f.nova })).toHaveLength(1);
+    // inReviewOnly omits non-in_review issues (NOVA-1 is currently `todo`).
+    expect(await owner.query(api.testing.plans, { teamId: f.nova, inReviewOnly: true })).toEqual([]);
 
     const clear = await call('update_issue', { identifier: 'NOVA-1', testSteps: null, testingNotes: null });
     expect(clear.ok, clear.error).toBe(true);

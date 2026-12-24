@@ -16,11 +16,12 @@
 
   const decSlice = fromSlice(app.decisions.state);
   const mobileSlice = fromSlice(app.mobile);
+  const metaSlice = fromSlice(app.store.meta);
   const s = $derived(decSlice.current);
   const d = $derived(s.selected);
   const mobile = $derived(mobileSlice.current);
   const layer = $derived(!mobile ? null : s.mobileDetail && d ? 'detail' : 'list');
-  const teamBadge = $derived(s.team ? app.store.meta.get()?.teams.find((x) => x.key === s.team) : null);
+  const teamBadge = $derived(s.team ? metaSlice.current?.teams.find((x) => x.key === s.team) : null);
   const teamLogoData = $derived(teamBadge ? app.list.teamBadge(teamBadge._id) : null);
 
   let viewer = $state<{ images: ViewerImage[]; index: number } | null>(null);

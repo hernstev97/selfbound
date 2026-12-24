@@ -2,9 +2,10 @@
 // undo stack. Undo sends `issues.revert` with compare-and-set: if the value is no longer one's
 // own, the server reports `conflict` and the app says who changed it in the meantime. Undo jumps
 // back to where the action happened.
+import { limitFor, overLimit } from '@selfbound/backend/shared/priorityLimits';
 import { CLOSED, PRIORITY_LABEL, actorName, branchName, dayLabel } from '../format.ts';
 import { t, tc, tn, translated } from '../i18n.ts';
-import type { Page } from '../route.ts';
+import { samePage, type Page } from '../route.ts';
 import { applyPatch, sameValue } from '../store.ts';
 import { limitHits, limitsOf, type BudgetHit } from '../budget.ts';
 import { inInbox } from '../inbox.ts';
@@ -253,9 +254,36 @@ export class Editor {
     const list = incoming.filter((i) => i !== null);
     if (!list.length) return [];
     const limits = limitsOf(this.app.store.meta.get());
-    const issues = [...all];
-    const hits = ([1, 2] as const).flatMap((p) => limitHits(issues, list.filter((i) => i.priority === p), p, limits));
+    const issues = Array.isArray(all) ? all : [...all];
+    const hits: BudgetHit[] = [];
+    for (const p of [1, 2] as const) {
+      const matching = list.filter((i) => i.priority === p);
+      if (matching.length) hits.push(...limitHits(issues, matching, p, limits));
+    }
     return hits.sort((a, b) => Number(b.hard) - Number(a.hard));
+  }
+
+  /** Fast O(targets) check whether setting `subjects` to `priority` exceeds a hard priority limit. */
+  isHardLimitFull(subjects: readonly { id: IssueId; teamId: string }[], priority: 1 | 2): boolean {
+    const limit = limitFor(limitsOf(this.app.store.meta.get()), priority);
+    if (!limit?.hard || limit.max === null || subjects.length === 0) return false;
+    const byTeam = new Map<string, { total: number; already: number }>();
+    for (const s of subjects) {
+      let entry = byTeam.get(s.teamId);
+      if (!entry) byTeam.set(s.teamId, (entry = { total: 0, already: 0 }));
+      entry.total++;
+      const existing = this.app.store.get(s.id);
+      if (existing && !existing.pending && existing.deletedAt === undefined && existing.teamId === s.teamId && existing.priority === priority) {
+        entry.already++;
+      }
+    }
+    const counts = this.app.store.priorityCounts();
+    for (const [teamId, { total, already }] of byTeam) {
+      const b = counts.get(teamId);
+      const current = priority === 1 ? (b?.urgent ?? 0) : (b?.high ?? 0);
+      if (overLimit(limit, current - already + total)) return true;
+    }
+    return false;
   }
 
   /** Text for a full hard limit: what is full and what to do. */
@@ -692,7 +720,7 @@ export class Editor {
     const ctx = entry.ctx;
     const ids = entryIds(entry).map((id) => this.app.store.resolvedId(id));
     const page = this.app.nav.page.get();
-    if (JSON.stringify(page) !== JSON.stringify(ctx.page)) {
+    if (!samePage(page, ctx.page)) {
       this.app.nav.go(ctx.page, { filters: ctx.filters, quick: ctx.quick });
     }
     if (ctx.page.name === 'view') {
@@ -707,7 +735,7 @@ export class Editor {
 
   #reselectWhenBack(page: Page, ids: IssueId[], focus: IssueId) {
     const list = this.app.list;
-    const samePage = () => JSON.stringify(this.app.nav.page.get()) === JSON.stringify(page);
+    const isSamePage = () => samePage(this.app.nav.page.get(), page);
     let done = false;
     const stop = () => {
       if (done) return;
@@ -717,7 +745,7 @@ export class Editor {
     };
     // Runs after the list (subscribed later), so it already sees the recomputed view.
     const off = this.app.store.onChange(() => {
-      if (!samePage()) return stop();
+      if (!isSamePage()) return stop();
       const visible = ids.filter((id) => list.isVisible(id));
       if (ids.length > 1 && visible.length > list.selection().length) list.select(ids);
       if (list.isVisible(focus) && list.focusId() !== focus) list.focus(focus, true);

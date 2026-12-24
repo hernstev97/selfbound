@@ -363,13 +363,14 @@ export class DecisionsController {
   // ---------------------------------------------------------------- Resolution inputs
 
   pickOption(optionId: string) {
-    const selected = this.state.get().selected;
+    const cur = this.state.get();
+    const selected = cur.selected;
     if (!selected || selected.status !== 'open') return;
     if (!selected.options.some((o) => o.id === optionId)) return;
     this.app.cues.emit('select');
     this.#pickedOptionId = optionId;
     this.#customAnswer = '';
-    this.#recompute();
+    this.state.set({ ...cur, pickedOptionId: optionId, customAnswer: '' });
   }
 
   pickOptionByIndex(index: number) {
@@ -381,14 +382,16 @@ export class DecisionsController {
   }
 
   setCustomAnswer(value: string) {
+    if (this.#customAnswer === value) return;
     this.#customAnswer = value;
     if (value.trim()) this.#pickedOptionId = null;
-    this.#recompute();
+    this.state.set({ ...this.state.get(), customAnswer: value, pickedOptionId: this.#pickedOptionId });
   }
 
   setNote(value: string) {
+    if (this.#note === value) return;
     this.#note = value;
-    this.#recompute();
+    this.state.set({ ...this.state.get(), note: value });
   }
 
   canConfirm(): boolean {

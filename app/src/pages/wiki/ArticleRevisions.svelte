@@ -48,20 +48,37 @@
   const revisions = $derived(pages.flatMap((p) => p.revisions));
   const more = $derived(pages.at(-1)?.hasMore ?? false);
 
+  let pendingMore = new Set<() => void>();
+  $effect(() => {
+    void articleId;
+    return () => {
+      for (const cleanup of pendingMore) cleanup();
+      pendingMore.clear();
+    };
+  });
+
   async function loadMore() {
     const before = revisions.at(-1)?.savedAt;
     if (before === undefined) return;
     const { slice, release } = app.store.watch(api.wiki.revisions, { articleId: articleId as never, before });
+    let stop: (() => void) | null = null;
+    const cleanup = () => {
+      stop?.();
+      stop = null;
+      release();
+      pendingMore.delete(cleanup);
+    };
     const done = () => {
       const page = slice.get();
       if (!page) return false;
       pages = [...pages, page];
-      release();
+      cleanup();
       return true;
     };
+    pendingMore.add(cleanup);
     if (!done()) {
-      const stop = slice.subscribe(() => {
-        if (done()) stop();
+      stop = slice.subscribe(() => {
+        done();
       });
     }
   }

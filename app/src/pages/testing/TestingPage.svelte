@@ -17,11 +17,12 @@
 
   const tstSlice = fromSlice(app.testing.state);
   const mobileSlice = fromSlice(app.mobile);
+  const metaSlice = fromSlice(app.store.meta);
   const s = $derived(tstSlice.current);
   const active = $derived(s.active);
   const mobile = $derived(mobileSlice.current);
   const layer = $derived(!mobile ? null : s.mobileDetail && active ? 'detail' : 'list');
-  const teamBadge = $derived(s.team ? app.store.meta.get()?.teams.find((x) => x.key === s.team) : null);
+  const teamBadge = $derived(s.team ? metaSlice.current?.teams.find((x) => x.key === s.team) : null);
   const teamLogoData = $derived(teamBadge ? app.list.teamBadge(teamBadge._id) : null);
 
   const checkedCount = $derived(s.sessionChecked.length);

@@ -6,7 +6,7 @@
   import { onDestroy, tick } from 'svelte';
   import { CARD_ESTIMATE, CARD_GAP } from '@selfbound/core/board';
   import { t } from '@selfbound/core/i18n';
-  import { buildOffsets, computeVariableWindow, indexAt, statusIcon, type BoardColumn, type IssueId } from '@selfbound/core';
+  import { buildOffsets, computeVariableWindow, indexAt, statusIcon, updateOffsets, type BoardColumn, type IssueId } from '@selfbound/core';
   import { app } from '../../app-instance.ts';
   import { issueDragPayload } from '../../lib/issueDrag.ts';
   import Card from './Card.svelte';
@@ -14,20 +14,35 @@
 
   let { column }: { column: BoardColumn } = $props();
 
-  // Windowing per column. `measured` is a plain cache; `version` tells the offsets to rebuild.
+  // Windowing per column. `measured` is a plain cache; `offsetsBuf` is reused in place when only
+  // card heights change (avoiding full reallocation on every ResizeObserver tick during scrolling).
   let scrollTop = $state(0);
   let height = $state(0);
   let version = $state(0);
   const measured = new Map<IssueId, number>();
-  const offsets = $derived.by(() => {
-    void version;
-    if (measured.size > column.ids.length + 100) {
-      const live = new Set<string>(column.ids);
-      for (const id of measured.keys()) if (!live.has(id)) measured.delete(id);
+  let lastIds: readonly IssueId[] | null = null;
+  let idIndex = new Map<IssueId, number>();
+  let offsetsBuf: Float64Array = new Float64Array(1);
+  let dirtyFrom = 0;
+
+  const layout = $derived.by(() => {
+    const v = version;
+    const ids = column.ids;
+    if (ids !== lastIds) {
+      lastIds = ids;
+      idIndex = new Map(ids.map((id, i) => [id, i]));
+      if (measured.size > ids.length + 100) {
+        for (const id of measured.keys()) if (!idIndex.has(id)) measured.delete(id);
+      }
+      offsetsBuf = buildOffsets(ids, measured, CARD_ESTIMATE, CARD_GAP);
+    } else if (dirtyFrom < ids.length) {
+      updateOffsets(offsetsBuf, dirtyFrom, ids, measured, CARD_ESTIMATE, CARD_GAP);
     }
-    return buildOffsets(column.ids, measured, CARD_ESTIMATE, CARD_GAP);
+    dirtyFrom = ids.length;
+    return { offsets: offsetsBuf, v };
   });
-  const range = $derived(computeVariableWindow(offsets, scrollTop, height));
+  const offsets = $derived(layout.offsets);
+  const range = $derived((void layout.v, computeVariableWindow(offsets, scrollTop, height)));
   const start = $derived(range.start);
   const end = $derived(range.end);
   const visible = $derived(column.ids.slice(start, end));
@@ -60,6 +75,7 @@
       const inset = el.scrollTop - (offsets[first] ?? 0);
       measured.clear();
       for (const card of el.querySelectorAll<HTMLElement>('.card')) measured.set(card.dataset.id as IssueId, card.offsetHeight);
+      dirtyFrom = 0;
       version++;
       void tick().then(() => (el.scrollTop = (offsets[first] ?? 0) + inset));
     });
@@ -86,6 +102,8 @@
       // A card entirely above the viewport pushes everything below it: take the difference off the scroll position.
       if (scrollEl && parseFloat(card.style.top) + (old ?? CARD_ESTIMATE) <= scrollEl.scrollTop) shift += h - (old ?? CARD_ESTIMATE);
       measured.set(id, h);
+      const idx = idIndex.get(id);
+      if (idx !== undefined && idx < dirtyFrom) dirtyFrom = idx;
       changed = true;
     }
     if (!changed) return;

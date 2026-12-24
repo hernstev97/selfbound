@@ -12,8 +12,8 @@ const stepInputValidator = v.union(
 
 /** Test plans of a team's issues (subscribed only while the testing page is open). */
 export const plans = ownerQuery({
-  args: { teamId: v.id('teams') },
-  handler: async (ctx, { teamId }) => await ops.testPlansOfTeam(ctx, teamId),
+  args: { teamId: v.id('teams'), inReviewOnly: v.optional(v.boolean()) },
+  handler: async (ctx, { teamId, inReviewOnly }) => await ops.testPlansOfTeam(ctx, teamId, { inReviewOnly }),
 });
 
 export const setPlan = ownerWriteMutation({

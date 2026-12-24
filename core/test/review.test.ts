@@ -156,7 +156,7 @@ describe('TestingController & DetailController edge cases', () => {
 
     app.nav.go({ name: 'testing', team: 'ACME' });
     await app.loadTesting();
-    client.push('testing:plans', { teamId: 't1' }, []);
+    client.push('testing:plans', { teamId: 't1', inReviewOnly: true }, []);
     await flush();
     expect(app.testing.state.get().queue.map((x) => x.id)).toEqual(['i0', 'i1']);
 

@@ -106,29 +106,36 @@ export async function articleBacklinks(ctx: QueryCtx, articleId: Id<'articles'>)
     ctx.db.query('articleLinks').withIndex('by_to_article', (q) => q.eq('toArticleId', articleId)).take(LINKS_MAX),
     ctx.db.query('articleLinks').withIndex('by_from', (q) => q.eq('from', articleId)).take(LINKS_MAX),
   ]);
-  const keys = new Map<Id<'teams'>, string>();
-  const teamKey = async (teamId: Id<'teams'>) => {
-    if (!keys.has(teamId)) keys.set(teamId, (await ctx.db.get('teams', teamId))?.key ?? '?');
-    return keys.get(teamId)!;
-  };
-  const issues = new Map<Id<'issues'>, IssueRef>();
-  const pages = new Map<Id<'articles'>, { id: Id<'articles'>; title: string }>();
-  const addIssue = async (map: Map<Id<'issues'>, IssueRef>, id: Id<'issues'> | undefined) => {
-    if (!id || map.has(id)) return;
-    const issue = await ctx.db.get('issues', id);
-    if (!issue || issue.deletedAt !== undefined) return;
-    map.set(id, { id, identifier: `${await teamKey(issue.teamId)}-${issue.number}`, title: issue.title, status: issue.status, stateId: issue.stateId });
-  };
-  for (const row of incoming) {
-    if (row.fromArticleId) {
-      if (pages.has(row.fromArticleId)) continue;
-      const page = await ctx.db.get('articles', row.fromArticleId);
-      if (page && page.deletedAt === undefined) pages.set(page._id, { id: page._id, title: page.title });
-    } else await addIssue(issues, row.fromIssueId);
+  const pageIds = [...new Set(incoming.map((r) => r.fromArticleId).filter((id): id is Id<'articles'> => id !== undefined))];
+  const inIssueIds = [...new Set(incoming.filter((r) => !r.fromArticleId).map((r) => r.fromIssueId).filter((id): id is Id<'issues'> => id !== undefined))];
+  const outIssueIds = [...new Set(outgoing.map((r) => r.toIssueId).filter((id): id is Id<'issues'> => id !== undefined))];
+  const allIssueIds = [...new Set([...inIssueIds, ...outIssueIds])];
+
+  const [pageDocs, issueDocs] = await Promise.all([
+    Promise.all(pageIds.map((id) => ctx.db.get('articles', id))),
+    Promise.all(allIssueIds.map((id) => ctx.db.get('issues', id))),
+  ]);
+  const issueById = new Map<Id<'issues'>, Doc<'issues'>>();
+  const teamIds = new Set<Id<'teams'>>();
+  for (const doc of issueDocs) {
+    if (doc && doc.deletedAt === undefined) {
+      issueById.set(doc._id, doc);
+      teamIds.add(doc.teamId);
+    }
   }
-  const mentions = new Map<Id<'issues'>, IssueRef>();
-  for (const row of outgoing) await addIssue(mentions, row.toIssueId);
-  return { issues: [...issues.values()], pages: [...pages.values()], mentions: [...mentions.values()] };
+  const teamDocs = await Promise.all([...teamIds].map((id) => ctx.db.get('teams', id)));
+  const teamKey = new Map<Id<'teams'>, string>();
+  for (const team of teamDocs) if (team) teamKey.set(team._id, team.key);
+
+  const toRef = (id: Id<'issues'>): IssueRef | null => {
+    const issue = issueById.get(id);
+    if (!issue) return null;
+    return { id, identifier: `${teamKey.get(issue.teamId) ?? '?'}-${issue.number}`, title: issue.title, status: issue.status, stateId: issue.stateId };
+  };
+  const pages = pageDocs.filter((p): p is Doc<'articles'> => !!p && p.deletedAt === undefined).map((p) => ({ id: p._id, title: p.title }));
+  const issues = inIssueIds.map(toRef).filter((x): x is IssueRef => x !== null);
+  const mentions = outIssueIds.map(toRef).filter((x): x is IssueRef => x !== null);
+  return { issues, pages, mentions };
 }
 
 /** Knowledge pages for an issue: linked from its texts, or linking to the issue. */
@@ -137,13 +144,25 @@ export async function issueArticles(ctx: QueryCtx, issueId: Id<'issues'>) {
     ctx.db.query('articleLinks').withIndex('by_from_issue', (q) => q.eq('fromIssueId', issueId)).take(LINKS_MAX),
     ctx.db.query('articleLinks').withIndex('by_to_issue', (q) => q.eq('toIssueId', issueId)).take(LINKS_MAX),
   ]);
-  const out = new Map<Id<'articles'>, { id: Id<'articles'>; title: string; teamId: Id<'teams'>; via: 'linked' | 'mentions' }>();
-  const add = async (id: Id<'articles'> | undefined, via: 'linked' | 'mentions') => {
-    if (!id || out.has(id)) return;
-    const page = await ctx.db.get('articles', id);
-    if (page && page.deletedAt === undefined) out.set(id, { id, title: page.title, teamId: page.teamId, via });
-  };
-  for (const row of fromIssue) await add(row.toArticleId, 'linked');
-  for (const row of toIssue) await add(row.fromArticleId, 'mentions');
-  return [...out.values()];
+  const ordered: { id: Id<'articles'>; via: 'linked' | 'mentions' }[] = [];
+  const seen = new Set<Id<'articles'>>();
+  for (const row of fromIssue) {
+    if (row.toArticleId && !seen.has(row.toArticleId)) {
+      seen.add(row.toArticleId);
+      ordered.push({ id: row.toArticleId, via: 'linked' });
+    }
+  }
+  for (const row of toIssue) {
+    if (row.fromArticleId && !seen.has(row.fromArticleId)) {
+      seen.add(row.fromArticleId);
+      ordered.push({ id: row.fromArticleId, via: 'mentions' });
+    }
+  }
+  const pages = await Promise.all(ordered.map((x) => ctx.db.get('articles', x.id)));
+  const out: { id: Id<'articles'>; title: string; teamId: Id<'teams'>; via: 'linked' | 'mentions' }[] = [];
+  for (let i = 0; i < ordered.length; i++) {
+    const page = pages[i];
+    if (page && page.deletedAt === undefined) out.push({ id: page._id, title: page.title, teamId: page.teamId, via: ordered[i]!.via });
+  }
+  return out;
 }

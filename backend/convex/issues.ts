@@ -111,34 +111,28 @@ export const detail = ownerQuery({
         deleted: other.deletedAt !== undefined,
       };
     };
-    const relations = [];
-    for (const [rows, direction] of [
-      [outgoing, 'out'],
-      [incoming, 'in'],
-    ] as const) {
-      for (const relation of rows) {
-        const other = await brief(direction === 'out' ? relation.toId : relation.fromId);
-        if (other) relations.push({ id: relation._id, type: relation.type, direction, createdAt: relation.createdAt, other });
-      }
-    }
-    const pullRequests = [];
-    for (const link of links) {
-      const pr = await ctx.db.get('pullRequests', link.prId);
-      if (pr) pullRequests.push({ ...pr, via: link.via, closes: link.closes });
-    }
-    const sprints = [];
-    for (const entry of sprintEntries) {
-      const sprint = await ctx.db.get('sprints', entry.sprintId);
-      if (sprint) {
-        sprints.push({
-          ...entry,
-          sprint: { _id: sprint._id, number: sprint.number, name: sprint.name, state: sprint.state },
-        });
-      }
-    }
+    const relTargets = [
+      ...outgoing.map((relation) => ({ relation, direction: 'out' as const, otherId: relation.toId })),
+      ...incoming.map((relation) => ({ relation, direction: 'in' as const, otherId: relation.fromId })),
+    ];
+    const [otherIssues, prDocs, sprintDocs, issueIdent] = await Promise.all([
+      Promise.all([...new Set(relTargets.map((r) => r.otherId))].map(async (otherId) => [otherId, await brief(otherId)] as const)),
+      Promise.all(links.map(async (link) => ({ link, pr: await ctx.db.get('pullRequests', link.prId) }))),
+      Promise.all(sprintEntries.map(async (entry) => ({ entry, sprint: await ctx.db.get('sprints', entry.sprintId) }))),
+      identifier(issue),
+    ]);
+    const otherMap = new Map(otherIssues);
+    const relations = relTargets.flatMap(({ relation, direction, otherId }) => {
+      const other = otherMap.get(otherId);
+      return other ? [{ id: relation._id, type: relation.type, direction, createdAt: relation.createdAt, other }] : [];
+    });
+    const pullRequests = prDocs.flatMap(({ link, pr }) => (pr ? [{ ...pr, via: link.via, closes: link.closes }] : []));
+    const sprints = sprintDocs.flatMap(({ entry, sprint }) =>
+      sprint ? [{ ...entry, sprint: { _id: sprint._id, number: sprint.number, name: sprint.name, state: sprint.state } }] : [],
+    );
     return {
       id,
-      identifier: await identifier(issue),
+      identifier: issueIdent,
       body: body
         ? { markdown: body.markdown, version: body.version, updatedAt: body.updatedAt, updatedBy: body.updatedBy }
         : { markdown: '', version: 0, updatedAt: issue.createdAt, updatedBy: issue.createdBy },
@@ -214,8 +208,17 @@ export const search = ownerQuery({
     ];
     // Stable sort: all words before single words, otherwise title → description → comment.
     const ordered = [...candidates.filter((c) => c.all), ...candidates.filter((c) => !c.all)];
+    // Deduplicate ordered candidates first, then batch-fetch missing issues in parallel.
+    const unique: Candidate[] = [];
+    const seenIds = new Set<Id<'issues'>>();
+    for (const c of ordered) {
+      if (seenIds.has(c.issueId)) continue;
+      seenIds.add(c.issueId);
+      unique.push(c);
+      if (unique.length >= limit * 3) break;
+    }
+    const fetched = await Promise.all(unique.map((c) => (c.issue ? Promise.resolve(c.issue) : ctx.db.get('issues', c.issueId))));
     const identifier = teamKeys(ctx);
-    const seen = new Set<Id<'issues'>>();
     const out: {
       id: Id<'issues'>;
       identifier: string;
@@ -225,12 +228,10 @@ export const search = ownerQuery({
       match: Match;
       snippet?: string;
     }[] = [];
-    for (const c of ordered) {
-      if (out.length >= limit) break;
-      if (seen.has(c.issueId)) continue;
-      const issue = c.issue ?? (await ctx.db.get('issues', c.issueId));
+    for (let i = 0; i < unique.length && out.length < limit; i++) {
+      const c = unique[i]!;
+      const issue = fetched[i];
       if (!issue || issue.deletedAt !== undefined) continue;
-      seen.add(issue._id);
       out.push({
         id: issue._id,
         identifier: await identifier(issue),

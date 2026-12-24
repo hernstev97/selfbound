@@ -116,6 +116,10 @@ export class PaletteController {
   #serverTimer: ReturnType<typeof setTimeout> | null = null;
   #serverSeq = 0;
   #filterField: FilterField | null = null;
+  /** Cached flat filter values across keystrokes while the filter palette is open */
+  #filterFlat: ItemSet | null = null;
+  /** Whether command-menu second-level picker items have been appended for the current open */
+  #commandExpanded = false;
   #relation: { type: 'blocks' | 'related' | 'duplicate'; reverse: boolean; markDuplicate: boolean } | null = null;
   #calendarMonth: string | null = null;
   #downgrade: { teamId: string; priority: 1 | 2 } | null = null;
@@ -148,6 +152,8 @@ export class PaletteController {
     // The relation type applies only to the picker that openRelation opens right after.
     this.#relation = null;
     this.#filterField = null;
+    this.#filterFlat = null;
+    this.#commandExpanded = false;
     this.#calendarMonth = null;
     this.#modelStep = null;
     const set = this.#items(kind, '');
@@ -183,6 +189,8 @@ export class PaletteController {
   close() {
     if (!this.state.get()) return;
     this.#moveConfirm = null;
+    this.#filterFlat = null;
+    this.#commandExpanded = false;
     this.state.set(null);
     // #relation stays: choose() closes BEFORE running, and the item still needs the type.
     this.app.detail.preview(null);
@@ -227,10 +235,13 @@ export class PaletteController {
       items = this.#commandTop();
     } else if (s.kind === 'filter' && !this.#filterField && q) {
       // First level with a query: all values of all properties, flat ("Status: In progress").
-      const flat = this.#filterValues(null);
-      items = rank(flat.items, q);
-      for (const [id, run] of flat.run) this.#run.set(id, run);
+      if (!this.#filterFlat) {
+        this.#filterFlat = this.#filterValues(null);
+        for (const [id, run] of this.#filterFlat.run) this.#run.set(id, run);
+      }
+      items = rank(this.#filterFlat.items, q);
     } else {
+      if (s.kind === 'command' && q && !this.#commandExpanded) this.#expandCommandItems();
       items = q ? rank(this.#base, q) : this.#base;
       if (s.kind === 'labels' && q && !items.some((i) => i.label.toLowerCase() === q.toLowerCase())) {
         // Create a new label and set it right away.
@@ -663,7 +674,7 @@ export class PaletteController {
             ? [{ id: 'new:0' as IssueId, teamId: draft.teamId }]
             : []
           : issues.filter((i) => !CLOSED.has(i.status) && i.deletedAt === undefined).map((i) => ({ id: i._id, teamId: i.teamId as string }));
-        const full = (p: Priority) => (p === 1 || p === 2 ? this.app.edit.limitHits(subjects.map((x) => ({ ...x, priority: p }))).find((h) => h.hard) : undefined);
+        const full = (p: Priority) => (p === 1 || p === 2 ? this.app.edit.isHardLimitFull(subjects, p) : false);
         PRIORITY_ORDER.forEach((p) => {
           const hit = full(p);
           add(
@@ -904,37 +915,40 @@ export class PaletteController {
       items.push(item);
       run.set(item.id, () => action.run(this.app));
     }
-    // Second level: values directly ("Status: In progress"), acting on the selection or focus.
-    if (this.#target.kind === 'issues' && this.#target.ids.length > 0) {
-      const second: [PaletteKind, string][] = [
-        ['status', t('Status')],
-        ['priority', t('Priority')],
-        ['labels', t('Label')],
-        ['project', t('Project')],
-        ['sprint', t('Sprint')],
-        ['estimate', t('Estimate')],
-        ['model', t('Model')],
-        ['due', t('Due date')],
-        ['snooze', t('Snooze')],
-      ];
-      for (const [kind, field] of second) {
-        const set = this.pickerItems(kind, this.#target, `${field}: `);
-        for (const item of set.items) {
-          if (item.id.endsWith(':hint')) continue;
-          const id = `v:${item.id}`;
-          items.push({ ...item, id, shortcut: undefined, checkbox: false, section: undefined });
-          const fn = set.run.get(item.id);
-          if (fn) run.set(id, () => void fn());
-        }
-      }
-    }
-    // Navigation to teams and views
+    // Navigation to teams and views (second-level property pickers are appended lazily on first query).
     for (const team of this.app.store.meta.get()?.teams ?? []) {
       const id = `t:${team.key}`;
       items.push({ id, label: t('Go to team: {team}', { team: team.name }), detail: team.key, keywords: teamWords(team), team: this.app.list.teamBadge(team._id) });
       run.set(id, () => this.app.nav.goView({ kind: 'active', team: team.key }));
     }
     return { items, run, multi: false };
+  }
+
+  /** Lazily appends second-level picker values ("Status: In progress") when the user starts typing in Ctrl+K. */
+  #expandCommandItems() {
+    this.#commandExpanded = true;
+    if (this.#target.kind !== 'issues' || this.#target.ids.length === 0) return;
+    const second: [PaletteKind, string][] = [
+      ['status', t('Status')],
+      ['priority', t('Priority')],
+      ['labels', t('Label')],
+      ['project', t('Project')],
+      ['sprint', t('Sprint')],
+      ['estimate', t('Estimate')],
+      ['model', t('Model')],
+      ['due', t('Due date')],
+      ['snooze', t('Snooze')],
+    ];
+    for (const [kind, field] of second) {
+      const set = this.pickerItems(kind, this.#target, `${field}: `);
+      for (const item of set.items) {
+        if (item.id.endsWith(':hint')) continue;
+        const id = `v:${item.id}`;
+        this.#base.push({ ...item, id, shortcut: undefined, checkbox: false, section: undefined });
+        const fn = set.run.get(item.id);
+        if (fn) this.#run.set(id, () => void fn());
+      }
+    }
   }
 
   #helpItems(): ItemSet {

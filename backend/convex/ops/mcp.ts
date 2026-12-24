@@ -1251,10 +1251,13 @@ async function listStatuses(ctx: QueryCtx, args: ToolArgs['list_statuses']) {
 
 async function listInboxTool(ctx: QueryCtx, args: ToolArgs['list_inbox']) {
   const lookup = new Lookup(ctx);
+  const openEntries = await listOpen(ctx);
+  const loaded = await Promise.all(openEntries.map((entry) => ctx.db.get('issues', entry.issueId)));
   const entries = [];
   let unread = 0;
-  for (const entry of await listOpen(ctx)) {
-    const issue = await ctx.db.get('issues', entry.issueId);
+  for (let i = 0; i < openEntries.length; i++) {
+    const entry = openEntries[i]!;
+    const issue = loaded[i];
     // Deleted and snoozed issues are not in the owner's inbox (a snoozed one comes back with its entry).
     if (!issue || issue.deletedAt !== undefined || issue.snoozedUntil !== undefined) continue;
     const isUnread = entry.readAt === undefined;
@@ -1360,19 +1363,20 @@ async function searchArticlesTool(ctx: QueryCtx, args: ToolArgs['search_articles
   const lookup = new Lookup(ctx);
   const team = args.team ? await lookup.teamByKey(args.team) : undefined;
   const hits = await searchArticles(ctx, { q: args.q, teamId: team?._id, limit: args.limit ?? 20 });
-  const articles = [];
-  for (const hit of hits) {
-    const article = await ctx.db.get('articles', hit.id);
-    const path = await pathTitles(ctx, article?.parentId);
-    articles.push({
-      id: hit.id,
-      title: hit.title,
-      team: (await lookup.team(hit.teamId))?.key ?? '?',
-      ...(path.length ? { path } : {}),
-      match: hit.match,
-      ...(hit.snippet ? { snippet: hit.snippet } : {}),
-    });
-  }
+  const articles = await Promise.all(
+    hits.map(async (hit) => {
+      const [article, hitTeam] = await Promise.all([ctx.db.get('articles', hit.id), lookup.team(hit.teamId)]);
+      const path = await pathTitles(ctx, article?.parentId);
+      return {
+        id: hit.id,
+        title: hit.title,
+        team: hitTeam?.key ?? '?',
+        ...(path.length ? { path } : {}),
+        match: hit.match,
+        ...(hit.snippet ? { snippet: hit.snippet } : {}),
+      };
+    }),
+  );
   return { count: articles.length, articles };
 }
 
@@ -1393,7 +1397,9 @@ async function listArticlesTool(ctx: QueryCtx, args: ToolArgs['list_articles']) 
   const ids = new Set(articles.map((a) => a._id as string));
   for (const a of articles) {
     const key = a.parentId && ids.has(a.parentId) ? a.parentId : '';
-    byParent.set(key, [...(byParent.get(key) ?? []), a]);
+    let siblings = byParent.get(key);
+    if (!siblings) byParent.set(key, (siblings = []));
+    siblings.push(a);
   }
   const ordered: Doc<'articles'>[] = [];
   const walk = (parent: string, depth: number) => {

@@ -353,11 +353,9 @@ export async function closeSprint(ctx: MutationCtx, actor: Actor, args: CloseSpr
       decisions.set(decision.issueId, decision.outcome);
     }
 
-    const issues: Doc<'issues'>[] = [];
-    for (const entry of entries) {
-      const issue = await ctx.db.get('issues', entry.issueId);
-      if (issue && issue.sprintId === sprint._id) issues.push(issue);
-    }
+    const entryByIssue = new Map(entries.map((e) => [e.issueId, e]));
+    const loadedIssues = await Promise.all(entries.map((entry) => ctx.db.get('issues', entry.issueId)));
+    const issues = loadedIssues.filter((issue): issue is Doc<'issues'> => !!issue && issue.sprintId === sprint._id);
     const inSprint = new Set(issues.map((i) => i._id));
     for (const issueId of decisions.keys()) {
       if (!inSprint.has(issueId)) invalid('A decision refers to an issue that is not in this sprint.', { issueId });
@@ -385,8 +383,8 @@ export async function closeSprint(ctx: MutationCtx, actor: Actor, args: CloseSpr
 
     const counts = { done: 0, next: 0, backlog: 0, canceled: 0 };
     for (const issue of issues) {
-      // Record the points at close: the entry never changes afterwards.
-      const entry = await openEntry(ctx, issue._id, sprint._id);
+      // Record the points at close: the entry never changes afterwards (reuse already-fetched entry).
+      const entry = entryByIssue.get(issue._id);
       if (entry && issue.estimate !== undefined) await ctx.db.patch('sprintItems', entry._id, { points: issue.estimate });
       if (!isOpen(issue.status) || issue.deletedAt !== undefined) {
         // Done or canceled: stays in the closed sprint.
@@ -441,19 +439,23 @@ export async function recentClosedSprints(ctx: QueryCtx, source: 'selfbound' | '
  */
 export async function capacitySuggestion(ctx: QueryCtx) {
   const recent = await recentClosedSprints(ctx, 'selfbound', 3);
-  const basis = [];
-  for (const sprint of recent) {
-    const entries = await ctx.db
-      .query('sprintItems')
-      .withIndex('by_sprint', (q) => q.eq('sprintId', sprint._id))
-      .collect();
-    let donePoints = 0;
-    for (const entry of entries) {
-      if (entry.outcome !== 'done') continue;
-      donePoints += entry.points ?? (await ctx.db.get('issues', entry.issueId))?.estimate ?? 0;
-    }
-    basis.push({ sprintId: sprint._id, number: sprint.number, name: sprint.name, donePoints });
-  }
+  const basis = await Promise.all(
+    recent.map(async (sprint) => {
+      const entries = await ctx.db
+        .query('sprintItems')
+        .withIndex('by_sprint', (q) => q.eq('sprintId', sprint._id))
+        .collect();
+      const doneEntries = entries.filter((e) => e.outcome === 'done');
+      const fallbackIssues = await Promise.all(
+        doneEntries.map((entry) => (entry.points !== undefined ? Promise.resolve(null) : ctx.db.get('issues', entry.issueId))),
+      );
+      let donePoints = 0;
+      for (let i = 0; i < doneEntries.length; i++) {
+        donePoints += doneEntries[i]!.points ?? fallbackIssues[i]?.estimate ?? 0;
+      }
+      return { sprintId: sprint._id, number: sprint.number, name: sprint.name, donePoints };
+    }),
+  );
   const capacity =
     basis.length === 0 ? null : Math.round((basis.reduce((sum, s) => sum + s.donePoints, 0) / basis.length) * 10) / 10;
   return { capacity, basis };

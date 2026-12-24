@@ -43,15 +43,7 @@
     void versionSlice.current;
     const meta = metaSlice.current;
     if (!meta || !team) return [];
-    const counts = new Map<string, { open: number; done: number }>();
-    for (const issue of app.store.all()) {
-      if (!issue.projectId || issue.deletedAt !== undefined || issue.teamId !== team._id) continue;
-      const c = counts.get(issue.projectId) ?? { open: 0, done: 0 };
-      if (issue.status === 'done') c.done++;
-      else if (issue.status !== 'canceled' && issue.status !== 'duplicate') c.open++;
-      counts.set(issue.projectId, c);
-    }
-    return meta.projects.filter((p) => p.teamId === team._id).map((p) => ({ ...p, counts: counts.get(p._id) ?? { open: 0, done: 0 } }));
+    return meta.projects.filter((p) => p.teamId === team._id).map((p) => ({ ...p, counts: app.store.projectCounts(p._id) }));
   });
 </script>
 

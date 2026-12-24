@@ -83,7 +83,20 @@ export async function testPlanOf(ctx: QueryCtx, issueId: Id<'issues'>): Promise<
   return planOut(await planRow(ctx, issueId));
 }
 
-export async function testPlansOfTeam(ctx: QueryCtx, teamId: Id<'teams'>) {
+export async function testPlansOfTeam(ctx: QueryCtx, teamId: Id<'teams'>, opts: { inReviewOnly?: boolean } = {}) {
+  if (opts.inReviewOnly) {
+    // Testing page only renders active `in_review` issues: fetch only their plans instead of all historical rows.
+    const inReview = (
+      await ctx.db
+        .query('issues')
+        .withIndex('by_team_status', (q) => q.eq('teamId', teamId).eq('status', 'in_review'))
+        .take(1000)
+    ).filter((i) => i.deletedAt === undefined && i.snoozedUntil === undefined);
+    const rows = await Promise.all(inReview.map((issue) => planRow(ctx, issue._id)));
+    return rows
+      .filter((row): row is Doc<'issueTests'> => row !== null)
+      .map((row) => ({ issueId: row.issueId, steps: row.steps, notes: row.notes ?? null, updatedAt: row.updatedAt }));
+  }
   const rows = await ctx.db
     .query('issueTests')
     .withIndex('by_team', (q) => q.eq('teamId', teamId))
