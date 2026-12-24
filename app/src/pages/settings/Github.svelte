@@ -44,12 +44,13 @@
           {:else if c.error}
             {c.error}
           {:else if c.checkedAt}
-            {t('{count} repos, checked {time} ({date}).', { count: c.repos.length, time: relativeTime(c.checkedAt), date: fullDate(c.checkedAt) })} {c.manage ? t('Selfbound checks again daily and sets up the webhook in new repos.') : t('Selfbound checks again daily.')}
+            {t('{count} repos, checked {time} ({date}).', { count: c.repos.length, time: relativeTime(c.checkedAt), date: fullDate(c.checkedAt) })} {c.canWrite ? t('Selfbound checks again daily and sets up the webhook in new repos.') : t('Selfbound checks again daily.')}
           {:else}
             {t('Not checked yet.')}
           {/if}
           {#if c.local}<br />{t('Local backend: webhooks are only shown here, never created.')}
-          {:else if c.configured && !c.manage}<br />{t('Webhooks are only checked, not created')} (<code>GITHUB_MANAGE_WEBHOOKS=1</code> {t('turns this on')}).{/if}
+          {:else if c.configured && !c.manage}<br />{t('Webhooks are only checked, not created')} (<code>GITHUB_MANAGE_WEBHOOKS=1</code> {t('turns this on')}).
+          {:else if c.configured && c.manage && !c.canWrite}<br />{t('Webhooks are not created yet')} (<code>GITHUB_WEBHOOK_SECRET</code> {t('is missing')}).{/if}
         </div></span
       >
       {#if c.configured}

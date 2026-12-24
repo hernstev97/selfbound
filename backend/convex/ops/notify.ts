@@ -44,6 +44,11 @@ export function vapidFromEnv(env: Record<string, string | undefined> = process.e
   return publicKey && privateKey ? { publicKey, privateKey } : null;
 }
 
+/** Whether a VAPID contact subject (VAPID_SUBJECT or SELFBOUND_APP_URL) is configured. */
+export function hasVapidSubject(env: Record<string, string | undefined> = process.env): boolean {
+  return Boolean(env.VAPID_SUBJECT?.trim() || envVar('APP_URL', env)?.trim());
+}
+
 /**
  * VAPID keys plus subject for sending; null = push is not set up. The subject (contact for push
  * services, RFC 8292) is VAPID_SUBJECT, else SELFBOUND_APP_URL. With keys but neither of those set,

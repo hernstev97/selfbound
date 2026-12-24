@@ -185,7 +185,7 @@ export class App {
     this.debug = options.debug;
     this.branchPrefix = options.branchPrefix;
     const hooks: DebugHooks | null = options.debug ? (globalThis.__selfbound ??= { saves: [] }) : null;
-    this.store = new IssueStore(options.client, { cacheName: options.cacheName, hooks });
+    this.store = new IssueStore(options.client, { cacheName: options.cacheName, hooks, onAccessDenied: () => options.auth.deny() });
     this.auth = options.auth;
     this.prefs = new Prefs();
     this.perf = new Perf(options.perf);

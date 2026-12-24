@@ -14,16 +14,15 @@ can skip to [Move through the list](#move-through-the-list).
 
 ## Sign in
 
-Open your instance, for example `https://selfbound.example.com/`. The landing page appears. Click
-**Sign in** and sign in with the Clerk account you added to `SELFBOUND_OWNER_IDS`.
+Open your instance, for example `https://selfbound.example.com/`. The sign-in page appears with the embedded
+Clerk form. Sign in with the Clerk account you added to `SELFBOUND_OWNER_IDS`.
 
-You land in an empty workspace on the **Inbox**: "The inbox is empty. Issues that agents create show up
-here until you remove the entry." The sidebar shows **Inbox**, **Triage**, **All issues** and
-**Sprint**, and below them a **Teams** heading with a **+** button. There are no teams yet, and every
-issue belongs to a team, so a team comes first.
+You land in an empty workspace on the **Inbox** with a prompt to create your first team. The sidebar shows
+**Inbox**, **Triage**, **All issues** and **Sprint**, and below them a **Teams** heading with a **+** button.
+Every issue belongs to a team, so a team comes first.
 
 If you see **No access** instead, see
-[the troubleshooting on the web app page](/start/self-hosting/web-app/#no-access-or-an-empty-app-after-sign-in).
+[the troubleshooting on the web app page](/start/self-hosting/web-app/#no-access-after-sign-in).
 
 ## Create your first team
 
@@ -36,8 +35,8 @@ starts every issue identifier, such as `ACME-42`.
    <Kbd keys="o n" />, or choose **Add team …** in the command menu.
 
 2. Enter a **Name**, for example `Acme`. Selfbound suggests a **Key** from the name (`ACME`). You can change
-   it: 2 to 6 characters, capital letters and digits, starting with a letter. You can change the key
-   later only while the team has no issues, so pick one you like.
+   it: 2 to 6 characters, capital letters and digits, starting with a letter. You can rename it later in team
+   settings too — old identifiers keep working (see [Rename the key](/concepts/teams/#rename-the-key)).
 
 3. Optional: upload a **Logo** (SVG or PNG, square, at most 256 KB).
 

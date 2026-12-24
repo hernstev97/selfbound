@@ -7,7 +7,7 @@ import { invalid } from './lib/errors';
 import { pushLocale, pushText } from './lib/pushText';
 import { buildPushRequest, pushTopic, type PushTarget, type VapidKeys } from './lib/webpush';
 import { timeZoneOf } from './ops/instance';
-import { claimPending, confirmInApp as runConfirm, finishDelivery, markSeen, morning as runMorning, PRESENCE_MS, readPushSettings, recordResults, vapidForSending, vapidFromEnv } from './ops/notify';
+import { claimPending, confirmInApp as runConfirm, finishDelivery, hasVapidSubject, markSeen, morning as runMorning, PRESENCE_MS, readPushSettings, recordResults, vapidForSending, vapidFromEnv } from './ops/notify';
 import { NOTIFY_KINDS, type NotifyKind, type PushMessage } from './shared/notifyEvents';
 
 // Notifications via Web Push. Events are created in ops/notify.ts; this module holds settings,
@@ -21,8 +21,10 @@ export const config = ownerQuery({
   handler: async (ctx) => {
     const settings = await readPushSettings(ctx);
     const devices = await ctx.db.query('pushSubscriptions').take(50);
+    const vapid = vapidFromEnv();
     return {
-      publicKey: vapidFromEnv()?.publicKey ?? null,
+      publicKey: vapid?.publicKey ?? null,
+      missingSubject: vapid !== null && !hasVapidSubject(),
       events: settings.events,
       morningHour: settings.morningHour,
       timeZone: await timeZoneOf(ctx),

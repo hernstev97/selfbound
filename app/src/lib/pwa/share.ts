@@ -75,8 +75,9 @@ export async function shareRequestId(shared: Shared, now = Date.now(), storage: 
 function teamFor(app: App): Id<'teams'> | null {
   const meta = app.store.meta.get();
   if (!meta) return null;
+  const eligible = meta.teams.filter((t) => t.wiki !== 'only');
   const key = app.currentTeam();
-  const team = meta.teams.find((t) => t.key === key) ?? meta.teams.find((t) => !t.dormant) ?? meta.teams[0];
+  const team = eligible.find((t) => t.key === key) ?? eligible.find((t) => !t.dormant) ?? eligible[0];
   return (team?._id as Id<'teams'> | undefined) ?? null;
 }
 

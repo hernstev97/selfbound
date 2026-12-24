@@ -58,6 +58,12 @@
 <h1 class="page-title">{t('Projects')}</h1>
 <p class="page-lead">{t('Every project belongs to exactly one team. In lists, the project is preceded by its team’s logo. On the roadmap, the projects are the stages in this order.')}</p>
 
+{#if !meta}
+  <div class="card-list"><div class="card-row muted">{t('Loading …')}</div></div>
+{:else if meta.teams.length === 0}
+  <div class="card-list"><div class="card-row muted">{t('No teams yet. Create a team first to add projects.')}</div></div>
+{/if}
+
 {#each meta?.teams ?? [] as team (team._id)}
   {@const projects = meta!.projects.filter((p) => p.teamId === team._id).sort((a, b) => a.order - b.order)}
   <div class="section-head">

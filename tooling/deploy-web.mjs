@@ -84,10 +84,26 @@ function filesIn(dir) {
     .filter((f) => statSync(f).isFile());
 }
 
+/** Rejects unedited placeholder values from deploy/instance.example.json before building. */
+export function placeholderProblems(instance, buildOnly = false) {
+  const bad = [];
+  if (instance.convexDeployment === 'happy-otter-123') bad.push('convexDeployment is still the example value "happy-otter-123"');
+  if (instance.appUrl?.includes('selfbound.example.com')) bad.push('appUrl is still the example address "selfbound.example.com"');
+  if (instance.clerkPublishableKey?.includes('REPLACE_ME')) bad.push('clerkPublishableKey still contains "REPLACE_ME"');
+  if (!buildOnly && instance.vercelScope === 'your-vercel-team') bad.push('vercelScope is still the example value "your-vercel-team"');
+  if (instance.branchPrefix === 'your-github-login') bad.push('branchPrefix is still the example value "your-github-login"');
+  return bad;
+}
+
 function main() {
   const buildOnly = process.argv.includes('--build');
   // A build-only run uploads nothing, so it needs no Vercel settings.
   const instance = requireInstance(['convexDeployment', 'appUrl', 'clerkPublishableKey', ...(buildOnly ? [] : ['vercelProject', 'vercelScope'])]);
+  const placeholders = placeholderProblems(instance, buildOnly);
+  if (placeholders.length) {
+    console.error(`Aborted, replace the example values in your instance settings first:\n  - ${placeholders.join('\n  - ')}`);
+    process.exit(2);
+  }
   const production = productionEnv(instance);
 
   // 1. Build. Set VITE_DEV_TOKEN empty: the process environment wins over app/.env.local.
@@ -129,6 +145,8 @@ function main() {
   // 4. Upload (static, no build on Vercel).
   if (!existsSync(join(out, '.vercel', 'project.json'))) {
     run('vercel', ['link', '--yes', '--project', instance.vercelProject, '--scope', instance.vercelScope], { cwd: out });
+    // Keep Vercel from connecting the git repo and triggering server-side builds on every push.
+    run('vercel', ['git', 'disconnect', '--yes', '--scope', instance.vercelScope], { cwd: out });
   }
   run('vercel', ['deploy', '--prod', '--yes', '--scope', instance.vercelScope], { cwd: out });
 }

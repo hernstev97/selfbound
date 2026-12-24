@@ -1,7 +1,7 @@
 import { query } from './_generated/server';
 import { isLocalDeployment, ownerQuery } from './lib/auth';
 import { oauthConfig } from './lib/oauth/core';
-import { vapidFromEnv } from './ops/notify';
+import { hasVapidSubject, vapidFromEnv } from './ops/notify';
 import { envVar } from './lib/legacyEnv';
 
 /**
@@ -22,7 +22,7 @@ export function healthStatus() {
     clerk: Boolean(process.env.CLERK_JWT_ISSUER_DOMAIN) && process.env.CLERK_JWT_ISSUER_DOMAIN !== 'none',
     testSwitches: envVar('TEST_SWITCHES') === '1',
     oauth: oauthConfig() !== null,
-    push: vapidFromEnv() !== null,
+    push: vapidFromEnv() !== null && hasVapidSubject(),
   };
 }
 

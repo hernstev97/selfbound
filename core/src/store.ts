@@ -138,6 +138,8 @@ export interface StoreOptions {
   hooks?: DebugHooks | null;
   /** How many detail subscriptions without listeners stay in memory */
   detailCache?: number;
+  /** Called when a core subscription fails with `access_denied` (valid token, not in SELFBOUND_OWNER_IDS). */
+  onAccessDenied?: () => void;
 }
 
 export interface SearchHit {
@@ -222,6 +224,7 @@ export class IssueStore {
   #details = new Map<IssueId, DetailEntry>();
   #detailCache: number;
   #hooks: DebugHooks | null;
+  #onAccessDenied: (() => void) | null;
   #sprintSub: { sprintId: string; unsub: () => void } | null = null;
   #agentsSub: (() => void) | null = null;
   #agentNames: ReadonlyMap<string, string> = new Map();
@@ -242,20 +245,41 @@ export class IssueStore {
     this.#mirror = new Mirror(options.cacheName);
     this.#hooks = options.hooks ?? null;
     this.#detailCache = options.detailCache ?? 16;
+    this.#onAccessDenied = options.onAccessDenied ?? null;
   }
+
+  #onQueryError = (error: Error) => {
+    const code = (error as { data?: { code?: string } }).data?.code;
+    if (code === 'access_denied') this.#onAccessDenied?.();
+  };
 
   async start() {
     if (typeof performance !== 'undefined') performance.mark('selfbound-boot');
     this.#unsubs.push(
-      this.client.onUpdate(api.meta.get, {}, (meta) => {
-        if (meta) this.#applyMeta(meta as Meta, true);
-      }),
-      this.client.onUpdate(api.meta.counter, {}, (counter) => {
-        if (counter) this.#applyCounter(counter.maxSeq, true);
-      }),
-      this.client.onUpdate(api.inbox.list, {}, (list) => {
-        if (list) this.#applyInbox(list as InboxEntry[], true);
-      }),
+      this.client.onUpdate(
+        api.meta.get,
+        {},
+        (meta) => {
+          if (meta) this.#applyMeta(meta as Meta, true);
+        },
+        this.#onQueryError,
+      ),
+      this.client.onUpdate(
+        api.meta.counter,
+        {},
+        (counter) => {
+          if (counter) this.#applyCounter(counter.maxSeq, true);
+        },
+        this.#onQueryError,
+      ),
+      this.client.onUpdate(
+        api.inbox.list,
+        {},
+        (list) => {
+          if (list) this.#applyInbox(list as InboxEntry[], true);
+        },
+        this.#onQueryError,
+      ),
       // Newest bucket right with the first response (instead of after meta.counter): the list is
       // ready one round trip earlier. Only once; the bucket subscriptions take over afterwards.
       this.#watchHead(),
@@ -563,13 +587,18 @@ export class IssueStore {
   #watchHead(): () => void {
     let unsub: (() => void) | null = null;
     let done = false;
-    unsub = this.client.onUpdate(api.issues.head, {}, (head) => {
-      if (done || !head) return;
-      done = true;
-      if (!this.#counterFromServer) this.#applyCounter(head.maxSeq, true);
-      for (const { bucket, docs } of head.buckets) if (!this.#liveBuckets.has(bucket)) this.#ingest(bucket, docs as IssueDoc[], false);
-      queueMicrotask(() => unsub?.());
-    });
+    unsub = this.client.onUpdate(
+      api.issues.head,
+      {},
+      (head) => {
+        if (done || !head) return;
+        done = true;
+        if (!this.#counterFromServer) this.#applyCounter(head.maxSeq, true);
+        for (const { bucket, docs } of head.buckets) if (!this.#liveBuckets.has(bucket)) this.#ingest(bucket, docs as IssueDoc[], false);
+        queueMicrotask(() => unsub?.());
+      },
+      this.#onQueryError,
+    );
     return () => unsub?.();
   }
 

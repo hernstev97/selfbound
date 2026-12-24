@@ -22,6 +22,7 @@
   // Status in the chosen team (also depends on the metadata: statuses per team).
   const draftState = $derived((void meta, app.create.draftStateView(d)));
   const team = $derived(d.teamId ? app.main.teamBadge(d.teamId) : null);
+  const hasIssueTeam = $derived((meta?.teams ?? []).some((x) => x.wiki !== 'only'));
   const labels = $derived(d.labelIds.map((id) => meta?.labels.find((l) => l._id === id)).filter((l) => !!l));
   const project = $derived(d.projectId ? meta?.projects.find((p) => p._id === d.projectId) : undefined);
   const sprint = $derived(d.sprintId ? meta?.sprints.find((x) => x._id === d.sprintId) : undefined);
@@ -71,9 +72,13 @@
   ></div>
   <div class="create" data-testid="create-dialog" role="dialog" aria-modal="true" aria-label={t('New issue')} out:leave {@attach modal()}>
     <div class="create-head">
-      <button class="chip" data-testid="create-team" onclick={(e) => pick('team', e)}>
-        {#if team}<TeamLogo team={team} size={14} /><span class="chip-text">{team.key}</span>{:else}{t('Choose team')}{/if}
-      </button>
+      {#if !team && meta && !hasIssueTeam}
+        <button class="btn small primary" data-testid="create-add-team" onclick={() => { app.create.hide(); app.openNewTeam(); }}>{t('Add team')}</button>
+      {:else}
+        <button class="chip" data-testid="create-team" onclick={(e) => pick('team', e)}>
+          {#if team}<TeamLogo team={team} size={14} /><span class="chip-text">{team.key}</span>{:else}{t('Choose team')}{/if}
+        </button>
+      {/if}
       <span class="icon" style="color: var(--text-faint)">{@html ICON.chevronRight}</span>
       <span style="color: var(--text-muted); font-size: var(--fs-mini)">{d.parentId && parent ? t('Sub-issue of {key}', { key: parent.key }) : t('New issue')}</span>
       <span class="bar-spacer"></span>
@@ -124,7 +129,7 @@
     </div>
     <div class="create-foot">
       <ImageButton field={() => descField} target={{ create: true }} />
-      {#if s.error}<span class="error" data-testid="create-error">{s.error}</span>{/if}
+      {#if s.error}<span class="error" data-testid="create-error">{s.error}</span>{:else if meta && !hasIssueTeam}<span class="error" data-testid="create-no-team">{t('Create a team first to add issues.')}</span>{/if}
       <span class="bar-spacer"></span>
       <!-- The one exit that loses text: only while there is text, and away from "Image". -->
       {#if d.title.trim() || d.description.trim()}

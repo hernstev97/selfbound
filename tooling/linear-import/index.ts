@@ -190,12 +190,13 @@ export async function main(argv: string[]) {
   rest.forEach((arg, i) => {
     if (arg === '--map-status' && rest[i + 1]) statusPairs.push(rest[i + 1]!);
   });
+  const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
   await runFetch({
     dryRun: rest.includes('--dry-run'),
     outRoot: value('--out'),
     keyFile: value('--key-file'),
     statusOverrides: parseStatusOverrides(statusPairs),
-    timeZone: value('--time-zone'),
+    timeZone: value('--time-zone') ?? localZone,
   });
   return 0;
 }

@@ -72,6 +72,8 @@ Details: [Notifications](/using/notifications/).
 All teams in sidebar order, with a button to move each one up or down, and **New team** to add one. Each team has its own page, listed at the bottom of the settings navigation:
 
 - **General**: name, key, color, **Dormant**, **Knowledge** (Off, Alongside issues, or Knowledge only) and the **Default model** for the team's issues (see [Model](/concepts/issues/#model)). Renaming the key of a team with issues asks first; old identifiers keep working (see [Rename the key](/concepts/teams/#rename-the-key)).
+- **Acceptance**: turn **Decisions** and **Testing** on or off for the team.
+- **Roadmap**: pick the exclusive label group used as roadmap categories, configure the public image export title/subtitle/accent, and toggle whether completed stages show.
 - **Workflow**: the team's statuses, grouped by type, the default status for new issues, and **Fixed order** if issues should move through the statuses in order.
 - **Logo**: a logo for light and, optionally, one for dark backgrounds.
 
@@ -96,6 +98,12 @@ Issues that come back every week or every month. On the due day, Selfbound creat
 How many open Urgent and High issues each team may have. For each of the two priorities choose **No limit**, **Warn** or **Block**, and the number (0 to 99). The default is 1 Urgent and 3 High, warning only. The limits apply to the whole instance and are counted per team. If a team already has more than a new, lower limit, the page says so: those issues stay, only new ones count against the limit. Only the owner can change it.
 
 Details: [Priority](/concepts/issues/#priority).
+
+### Data export
+
+Download the entire instance as one ZIP file containing a complete JSON copy (for re-import) and readable Markdown files for every issue and knowledge page, plus uploaded images and logos. Agent keys, OAuth connectors and push subscriptions are excluded.
+
+Details: [Export](/integrations/export/).
 
 ## Agents and ops
 
@@ -127,3 +135,7 @@ Details: [GitHub](/integrations/github/).
 ### Ops
 
 A status page read directly from the backend: whether sign-in is set up, whether the last backup and the last import worked, whether GitHub is delivering, how much file storage is used, and which agents were active today. Use it to check that your instance is healthy.
+
+### About
+
+Shows the AGPL-3.0 license, the instance's source code link (`sourceUrl`, defaulting to the upstream repository), third-party license notices (`/third-party-notices.txt`), and the running build version.
