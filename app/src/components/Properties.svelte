@@ -46,7 +46,7 @@
   <div class="props-title">{t('Labels')}</div>
   <div class="prop-labels" data-testid="detail-labels">
     {#each d.labels as label (label.id)}
-      <button class="pill" onclick={(e) => open('labels', e)}><span class="label-dot" style:--hue={label.hue}></span>{label.name}</button>
+      <button class="pill" onclick={(e) => open('labels', e)}><span class="label-dot" style:--hue={label.hue}></span><span class="pill-text">{label.name}</span></button>
     {/each}
     <button class="round-add" title={tip(t('Labels'), 'issue.labels')} aria-label={t('Add label')} data-testid="detail-add-label" onclick={(e) => open('labels', e)}><span class="icon">{@html ICON.plus}</span></button>
   </div>

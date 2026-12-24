@@ -89,6 +89,9 @@ export class KeyController {
       return;
     }
 
+    // Any other open modal dialog (image viewer, roadmap export, settings dialogs) owns the keyboard.
+    if (typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]:not([inert])')) return;
+
     if (isEditable(e.target)) {
       const el = e.target as HTMLElement;
       if (el.dataset.role === 'quick') {

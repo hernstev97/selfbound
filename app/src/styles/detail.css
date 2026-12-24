@@ -50,6 +50,9 @@
   overflow: hidden;
   field-sizing: content;
 }
+.detail-title:focus-visible {
+  box-shadow: 0 2px 0 -1px var(--focus-ring);
+}
 .detail-unseen {
   display: inline-flex;
   align-items: center;

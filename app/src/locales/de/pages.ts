@@ -575,7 +575,6 @@ export default {
   // ProjectsPage.svelte
   '{team} has no projects yet. Create projects in the settings.': '{team} hat noch keine Projekte. Projekte legst du in den Einstellungen an.',
   'This team has no projects yet. Create projects in the settings.': 'Dieses Team hat noch keine Projekte. Projekte legst du in den Einstellungen an.',
-  'Go to issues': 'Zu den Issues',
   '{count} open': '{count} offen',
   '{count} done': '{count} erledigt',
   '{count} page': ['{count} Seite', '{count} Seiten'],

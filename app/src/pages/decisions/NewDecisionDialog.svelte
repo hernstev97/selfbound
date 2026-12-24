@@ -29,6 +29,7 @@
     { key: 2, label: '', description: '', recommended: false },
   ]);
   let contextEl = $state<HTMLTextAreaElement>();
+  let formEl = $state<HTMLFormElement>();
 
   function addOption() {
     if (options.length >= DECISION_LIMITS.optionsMax) return;
@@ -82,7 +83,18 @@
   }}
 >
   <div class="dialog dec-dialog" role="dialog" aria-modal="true" aria-label={t('New decision')} data-testid="decision-create-dialog">
-    <form class="dec-dialog-form" onsubmit={submit}>
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <form
+      class="dec-dialog-form"
+      bind:this={formEl}
+      onsubmit={submit}
+      onkeydown={(e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && title.trim() && !busy) {
+          e.preventDefault();
+          formEl?.requestSubmit();
+        }
+      }}
+    >
     <h2 class="dialog-title">{t('New decision')}</h2>
     <div class="dec-dialog-body">
       <div class="dec-field">

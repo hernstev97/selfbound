@@ -84,7 +84,7 @@
     {:else if row.group.by === 'sprint' || row.group.by === 'scope'}
       <span class="icon mi ui-sprint" style:color={row.group.value === 'late' ? 'var(--status-progress)' : 'var(--text-muted)'}></span>
     {/if}
-    <span>{row.group.label}</span>
+    <span class="group-label" title={row.group.label}>{row.group.label}</span>
     <span class="group-count">{row.count}</span>
     {#if row.group.budget}
       <span class={['group-budget', row.group.overBudget && 'over']} data-testid="group-budget" title={row.group.budgetTitle}>{row.group.budget}</span>

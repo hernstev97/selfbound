@@ -113,7 +113,7 @@
       />
     </div>
     <div class="create-chips">
-      <button class="chip" data-testid="create-status" onclick={(e) => pick('status', e)}><span class="icon">{@html statusIcon(draftState.status, draftState.color)}</span>{draftState.name}</button>
+      <button class="chip" data-testid="create-status" onclick={(e) => pick('status', e)}><span class="icon">{@html statusIcon(draftState.status, draftState.color)}</span><span class="chip-text">{draftState.name}</span></button>
       <button class={['chip', d.priority === 0 && 'unset']} data-testid="create-priority" onclick={(e) => pick('priority', e)}><span class="icon">{@html PRIORITY_ICON[d.priority]}</span>{d.priority === 0 ? t('Priority') : PRIORITY_LABEL[d.priority]}</button>
       <button class={['chip', !labels.length && 'unset']} data-testid="create-labels" onclick={(e) => pick('labels', e)}>
         {#if labels.length}
@@ -121,7 +121,7 @@
         {:else}<span class="icon">{@html ICON.label}</span>{t('Labels')}{/if}
       </button>
       <button class={['chip', !project && 'unset']} data-testid="create-project" onclick={(e) => pick('project', e)}><span class="icon">{@html ICON.projects}</span><span class="chip-text">{project?.name ?? t('Project')}</span></button>
-      <button class={['chip', !sprint && 'unset']} data-testid="create-sprint" onclick={(e) => pick('sprint', e)}><span class="icon">{@html ICON.sprint}</span>{sprint?.name ?? t('Sprint')}</button>
+      <button class={['chip', !sprint && 'unset']} data-testid="create-sprint" onclick={(e) => pick('sprint', e)}><span class="icon">{@html ICON.sprint}</span><span class="chip-text">{sprint?.name ?? t('Sprint')}</span></button>
       <button class={['chip', d.estimate === null && 'unset']} data-testid="create-estimate" onclick={(e) => pick('estimate', e)}><span class="icon">{@html ICON.estimate}</span>{d.estimate ?? t('Estimate')}</button>
       <button class={['chip', !d.dueDate && 'unset']} data-testid="create-due" onclick={(e) => pick('due', e)}><span class="icon">{@html ICON.calendar}</span>{d.dueDate ? dayLabel(d.dueDate) : t('Due date')}</button>
       <button class={['chip', model?.source !== 'issue' && 'unset']} data-testid="create-model" title={model && model.source !== 'issue' ? t('Inherited') : undefined} onclick={(e) => pick('model', e)}><span class={['icon mi', logoClass(model ? modelInfo(meta, model.choice)?.logo : null)]}></span><span class="chip-text">{model ? modelLabel(meta, model.choice) : t('Model')}</span></button>
@@ -135,7 +135,7 @@
       {#if d.title.trim() || d.description.trim()}
         <button class="btn small ghost" data-testid="create-discard" data-sound="destructive" title={t('Discard content (undo in the toast)')} onclick={() => app.create.discard()}>{t('Discard draft')}</button>
       {/if}
-      <button class="create-more" data-testid="create-more" onclick={() => app.create.toggleCreateMore()} title={`${t('Create more')} · ${formatShortcut('mod+shift+enter')}`}>
+      <button class="create-more" role="switch" aria-checked={s.createMore} data-testid="create-more" onclick={() => app.create.toggleCreateMore()} title={`${t('Create more')} · ${formatShortcut('mod+shift+enter')}`}>
         <span class={['toggle', s.createMore && 'on']}></span>{t('Create more')}
       </button>
       <button class="btn primary" data-testid="create-submit" title={`${t('Create')} · ${SUBMIT}`} onclick={() => app.create.submit()}>{t('Create issue')}</button>

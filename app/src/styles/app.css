@@ -94,6 +94,7 @@
   --warning-text: var(--status-progress);
   --triage-text: var(--status-triage);
   --danger-text: #f26d6d;
+  --success-text: #54c68e;
   --accent: oklch(0.567 0.159 var(--accent-hue));
   --accent-hover: oklch(0.62 0.16 var(--accent-hue));
   --accent-text: oklch(0.72 0.12 var(--accent-hue));
@@ -137,6 +138,7 @@
   --warning-text: #7d6400;
   --triage-text: #b34100;
   --danger-text: #bf2a2a;
+  --success-text: #1f734c;
   --accent: oklch(0.567 0.159 var(--accent-hue));
   --accent-hover: oklch(0.52 0.16 var(--accent-hue));
   --accent-text: oklch(0.5 0.16 var(--accent-hue));
@@ -1387,6 +1389,7 @@ button.crumb:hover {
   height: 14px;
 }
 .pill .pill-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1634,6 +1637,12 @@ button.crumb:hover {
 }
 .group-chevron.closed .icon {
   transform: rotate(-90deg);
+}
+.group-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .group-count {
   color: var(--text-muted);
@@ -1949,9 +1958,17 @@ button.crumb:hover {
   white-space: nowrap;
   transition: background-color var(--dur-2) var(--ease-out);
 }
-.btn:hover {
+.btn:hover,
+.btn.on {
   background: var(--bg-control-on);
   transition-duration: 0s;
+}
+.btn.on {
+  color: var(--text-strong);
+}
+label.btn:has(:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 .btn.primary {
   background: var(--accent);
@@ -2070,7 +2087,8 @@ button.crumb:hover {
 .dp-select .icon {
   position: absolute;
   right: 8px;
-  top: 5px;
+  top: 50%;
+  transform: translateY(-50%);
   pointer-events: none;
   color: var(--text-muted);
   width: 14px;
@@ -2145,6 +2163,7 @@ button.crumb:hover {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .toast-detail {
   color: var(--text-muted);

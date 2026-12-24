@@ -60,7 +60,7 @@
       <div class="empty">
         <div class="empty-icon"><span class="icon">{@html ICON.projects}</span></div>
         <div class="empty-text">{team ? t('{team} has no projects yet. Create projects in the settings.', { team: team.name }) : t('This team has no projects yet. Create projects in the settings.')}</div>
-        <button class="btn" onclick={() => app.nav.goView({ kind: 'active', team: teamKey })}>{t('Go to issues')}</button>
+        <button class="btn primary" onclick={() => app.nav.go({ name: 'settings', section: 'projects' })}>{t('Create projects')}</button>
       </div>
     {:else}
       <div class="card-list">

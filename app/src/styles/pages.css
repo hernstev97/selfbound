@@ -25,7 +25,6 @@
   border-radius: var(--radius-lg);
   background: var(--bg-group);
   box-shadow: inset 0 0 0 0.5px var(--border);
-  overflow: hidden;
 }
 [data-theme='light'] .card-list {
   background: var(--bg-raised);
@@ -39,8 +38,15 @@
   padding: 8px 16px;
   border-bottom: 1px solid var(--line);
 }
+.card-row:first-child {
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
 .card-row:last-child {
   border-bottom: 0;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+.card-row:only-child {
+  border-radius: var(--radius-lg);
 }
 .card-row:hover {
   background: var(--bg-row-hover);

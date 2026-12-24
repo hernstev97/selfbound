@@ -159,18 +159,25 @@
   }}
   ondrop={onDrop}
 >
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <header class="column-head" onclick={() => app.main.toggleColumn(column.key)} title={column.collapsed ? t('Expand') : t('Collapse')}>
-    {#if column.priority !== undefined}
-      <span class="icon mi p-priority p-{column.priority}"></span>
-    {:else}
-      <span class="icon">{@html statusIcon(column.status, column.color)}</span>
-    {/if}
-    <span class="column-name" data-testid="column-name">{column.label}</span>
-    <span class="group-count" data-testid="column-count">{column.ids.length}</span>
+  <header class="column-head">
+    <button
+      type="button"
+      class="column-toggle"
+      data-sound="select"
+      aria-expanded={!column.collapsed}
+      title={column.collapsed ? t('Expand') : t('Collapse')}
+      onclick={() => app.main.toggleColumn(column.key)}
+    >
+      {#if column.priority !== undefined}
+        <span class="icon mi p-priority p-{column.priority}"></span>
+      {:else}
+        <span class="icon">{@html statusIcon(column.status, column.color)}</span>
+      {/if}
+      <span class="column-name" data-testid="column-name">{column.label}</span>
+      <span class="group-count" data-testid="column-count">{column.ids.length}</span>
+    </button>
     {#if !column.collapsed}
-      <span class="bar-spacer"></span>
-      <button class="icon-btn plain small column-add" title={t('Create issue in this column')} aria-label={t('Create issue')} onclick={add}><span class="icon mi ui-plus"></span></button>
+      <button type="button" class="icon-btn plain small column-add" title={t('Create issue in this column')} aria-label={t('Create issue')} onclick={add}><span class="icon mi ui-plus"></span></button>
     {/if}
   </header>
   {#if !column.collapsed}

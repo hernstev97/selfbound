@@ -103,11 +103,11 @@
     </div>
     <div class="card-row">
       <span class="t">{t('Export title')}<div class="sub">{t('Empty: the team name.')}</div></span>
-      <input class="input" value={settings.title ?? ''} placeholder={team.name} maxlength={80} data-testid="team-roadmap-title" onblur={(e) => saveText('title', e.currentTarget.value)} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+      <input class="input" aria-label={t('Export title')} value={settings.title ?? ''} placeholder={team.name} maxlength={80} data-testid="team-roadmap-title" onblur={(e) => saveText('title', e.currentTarget.value)} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
     </div>
     <div class="card-row">
       <span class="t">{t('Export subtitle')}<div class="sub">{t('Optional, e.g. "Early access".')}</div></span>
-      <input class="input" value={settings.subtitle ?? ''} maxlength={160} data-testid="team-roadmap-subtitle" onblur={(e) => saveText('subtitle', e.currentTarget.value)} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+      <input class="input" aria-label={t('Export subtitle')} value={settings.subtitle ?? ''} maxlength={160} data-testid="team-roadmap-subtitle" onblur={(e) => saveText('subtitle', e.currentTarget.value)} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
     </div>
     <div class="card-row">
       <span class="t">{t('Accent color')}<div class="sub">{t('For the image export. Empty: the team color.')}</div></span>

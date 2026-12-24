@@ -20,7 +20,7 @@
   // shortcuts in the entries. The search is opened to type, so it does focus.
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
-  const PICKER_KEY: Partial<Record<PaletteKind, string>> = { status: 'S', priority: 'P', labels: 'L', estimate: '⇧E', model: '⇧M', sprint: '⇧C', project: '⇧P', due: '⇧D', filter: 'F' };
+  const PICKER_KEY: Partial<Record<PaletteKind, string>> = { status: 'S', priority: 'P', labels: 'L', estimate: '⇧E', model: '⇧M', sprint: '⇧C', project: '⇧P', due: '⇧D', snooze: 'H', filter: 'F' };
 
   // Reads only `active`: runs after each change of it, once the entries are in the DOM.
   function revealActive(list: HTMLElement) {
@@ -42,7 +42,7 @@
     }
     return days;
   }
-  const todayDay = today();
+  const todayDay = $derived((void p?.seq, today()));
 </script>
 
 {#if p}{#key p.seq}
