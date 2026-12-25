@@ -470,6 +470,7 @@ describe('Performance regressions & read bounds', () => {
 
     expect(agentsOnly).toEqual({
       agents: fullStatus.agents,
+      siteUrl: fullStatus.siteUrl,
       connectors: fullStatus.connectors,
       connectorsArmedUntil: fullStatus.connectorsArmedUntil,
     });
