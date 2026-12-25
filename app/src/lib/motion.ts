@@ -106,17 +106,34 @@ export function stillCopy(el: Element): HTMLElement {
  * the same element back and lifts `inert`: then the test ids come back too.
  */
 export function leave(node: Element, opts: { duration?: number } = {}) {
+  const duration = opts.duration ?? DUR[1];
   const marked = [node, ...node.querySelectorAll('[data-testid]')].filter((el) => el.hasAttribute('data-testid')).map((el) => [el, el.getAttribute('data-testid')!] as const);
   for (const [el] of marked) el.removeAttribute('data-testid');
   // The element gives up focus inside it (the picker's search field) at once, as on removal: the
   // next key is a shortcut again. If the app has already moved focus elsewhere, it stays there.
   const focused = document.activeElement;
   if (focused instanceof HTMLElement && node.contains(focused)) focused.blur();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const done = () => {
+    back.disconnect();
+    node.removeEventListener('outroend', done);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
   const back = new MutationObserver(() => {
     if ((node as HTMLElement).inert) return;
-    back.disconnect();
+    done();
     for (const [el, id] of marked) el.setAttribute('data-testid', id);
   });
   back.observe(node, { attributes: true, attributeFilter: ['inert'] });
-  return { duration: opts.duration ?? DUR[1], easing: (t: number) => t, css: (t: number) => `opacity: ${t}` };
+  node.addEventListener('outroend', done, { once: true });
+  // Fallback if the transition finishes or detaches without firing `outroend`, so detached subtrees are not retained.
+  timer = setTimeout(() => {
+    timer = undefined;
+    if (!node.isConnected) done();
+    else timer = setTimeout(done, duration + 250);
+  }, duration + 50);
+  return { duration, easing: (t: number) => t, css: (t: number) => `opacity: ${t}` };
 }

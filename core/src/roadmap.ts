@@ -6,10 +6,10 @@
 //
 // Rules shared with the backend (stages, periods) live in `@selfbound/backend/shared/roadmap`.
 import {
+  defaultStage,
   periodRange,
   STAGES,
   stageOfIssue,
-  stageRank,
   type PeriodRange,
   type Stage,
   type StageChoice,
@@ -144,12 +144,6 @@ export function categoryLabels(meta: Meta, team: TeamDoc): LabelDoc[] {
   return meta.labels.filter((l) => l.groupId === groupId && (!l.teamId || l.teamId === team._id)).sort(byLabelOrder);
 }
 
-function stateIndex(meta: Meta, team: TeamDoc): Map<string, StageState> {
-  const map = new Map<string, StageState>();
-  for (const s of meta.workflowStates) if (s.teamId === team._id) map.set(s._id, s);
-  return map;
-}
-
 /** Stage of an issue in its team; `hidden` keeps it off the roadmap. */
 export function stageOf(issue: Issue, states: ReadonlyMap<string, StageState>, team: TeamDoc): StageChoice {
   return stageOfIssue(issue, states, team.roadmap);
@@ -172,67 +166,118 @@ function cardOf(issue: Issue, stage: Stage, category: string, card: PublicCard |
   };
 }
 
-const byStageThenRank = (a: { stage: Stage; rank: string }, b: { stage: Stage; rank: string }) =>
-  stageRank(a.stage) - stageRank(b.stage) || (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0);
+const STAGE_RANK: Record<Stage, number> = { done: 0, testing: 1, progress: 2, planned: 3, tentative: 4 };
+const EMPTY_STATES: ReadonlyMap<string, StageState> = new Map();
+
+interface SortEntry {
+  card: RoadmapCard;
+  stageRank: number;
+  rank: string;
+}
+
+const byEntryOrder = (a: SortEntry, b: SortEntry) =>
+  a.stageRank - b.stageRank || (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0);
 
 const emptyStages = (): Record<Stage, number> => ({ done: 0, testing: 0, progress: 0, planned: 0, tentative: 0 });
 
-/** All cards of the team's roadmap projects (no filters), per project, sorted by stage and rank. */
-function cardsByProject(input: RoadmapInput, only?: (issue: Issue) => boolean) {
+/** Pre-computed stage per workflow state id for a team (avoids per-issue linear scans). */
+function stageByStateIndex(meta: Meta, team: TeamDoc): Map<string, StageChoice> {
+  const overrides = new Map<string, StageChoice>();
+  for (const m of team.roadmap?.stages ?? []) if (!overrides.has(m.stateId)) overrides.set(m.stateId, m.stage);
+  const map = new Map<string, StageChoice>();
+  for (const s of meta.workflowStates) if (s.teamId === team._id) map.set(s._id, overrides.get(s._id) ?? defaultStage(s));
+  return map;
+}
+
+/** Matching cards of the team's roadmap projects, per project, sorted by stage and rank. */
+function cardsByProject(input: RoadmapInput, filters: RoadmapFilters) {
   const { meta, team } = input;
   const projects = roadmapProjects(meta, team);
   const ids = new Set(projects.map((p) => p._id as string));
-  const states = stateIndex(meta, team);
+  const stageByState = stageByStateIndex(meta, team);
+  const stageByStatus = new Map<string, StageChoice>();
   const labels = categoryLabels(meta, team);
-  const out = new Map<string, { card: RoadmapCard; rank: string }[]>();
+  const labelOrder = new Map<string, number>();
+  for (let i = 0; i < labels.length; i++) labelOrder.set(labels[i]!._id, i);
+  const hasLabels = labelOrder.size > 0;
+  const { publicOnly } = filters;
+  const catFilter = filters.categories.length > 0 ? new Set(filters.categories) : null;
+  const stageFilter = filters.stages.length > 0 ? new Set(filters.stages) : null;
+  const out = new Map<string, SortEntry[]>();
+  let filtered = 0;
+  let usesNone = false;
   for (const issue of input.issues) {
     if (issue.teamId !== team._id || issue.deletedAt !== undefined || !issue.projectId || !ids.has(issue.projectId)) continue;
-    if (only && !only(issue)) continue;
-    const stage = stageOf(issue, states, team);
+    let stage = issue.stateId ? stageByState.get(issue.stateId) : undefined;
+    if (stage === undefined) {
+      stage = stageByStatus.get(issue.status);
+      if (stage === undefined) {
+        stage = stageOfIssue(issue, EMPTY_STATES, null);
+        stageByStatus.set(issue.status, stage);
+      }
+    }
     if (stage === 'hidden') continue;
-    const category = labels.find((l) => issue.labelIds.includes(l._id))?._id ?? NO_CATEGORY;
-    const list = out.get(issue.projectId) ?? [];
-    list.push({ card: cardOf(issue, stage, category, input.cards.get(issue._id)), rank: issue.rank });
-    out.set(issue.projectId, list);
+    let category = NO_CATEGORY;
+    if (hasLabels && issue.labelIds.length > 0) {
+      let best = Infinity;
+      for (let i = 0; i < issue.labelIds.length; i++) {
+        const lid = issue.labelIds[i]!;
+        const idx = labelOrder.get(lid);
+        if (idx !== undefined && idx < best) {
+          best = idx;
+          category = lid;
+          if (best === 0) break;
+        }
+      }
+    }
+    if (category === NO_CATEGORY) usesNone = true;
+    if ((publicOnly && issue.public !== true) || (catFilter && !catFilter.has(category)) || (stageFilter && !stageFilter.has(stage))) {
+      filtered++;
+      continue;
+    }
+    let list = out.get(issue.projectId);
+    if (!list) {
+      list = [];
+      out.set(issue.projectId, list);
+    }
+    list.push({ card: cardOf(issue, stage, category, input.cards.get(issue._id)), stageRank: STAGE_RANK[stage], rank: issue.rank });
   }
-  for (const list of out.values()) list.sort((a, b) => byStageThenRank({ stage: a.card.stage, rank: a.rank }, { stage: b.card.stage, rank: b.rank }));
-  return { projects, labels, cards: new Map([...out].map(([k, v]) => [k, v.map((x) => x.card)])) };
+  const cards = new Map<string, RoadmapCard[]>();
+  for (const [projectId, list] of out) {
+    list.sort(byEntryOrder);
+    const sorted = new Array<RoadmapCard>(list.length);
+    for (let i = 0; i < list.length; i++) sorted[i] = list[i]!.card;
+    cards.set(projectId, sorted);
+  }
+  return { projects, labels, cards, filtered, usesNone };
 }
 
 function categoryInfos(labels: LabelDoc[]): CategoryInfo[] {
   return labels.map((l) => ({ key: l._id, name: l.name, hue: l.hue }));
 }
 
-const matches = (card: RoadmapCard, filters: RoadmapFilters) =>
-  (!filters.publicOnly || card.public) &&
-  (filters.categories.length === 0 || filters.categories.includes(card.category)) &&
-  (filters.stages.length === 0 || filters.stages.includes(card.stage));
-
 // ---------------------------------------------------------------- Release view
 
 /** Projects as columns, categories inside, cards with their stage. `noCategory` names the rest. */
 export function computeRelease(input: RoadmapInput, filters: RoadmapFilters, noCategory: string): ReleaseView {
-  const { projects, labels, cards } = cardsByProject(input);
+  const { projects, labels, cards, filtered, usesNone } = cardsByProject(input, filters);
   const infos = categoryInfos(labels);
   const none: CategoryInfo = { key: NO_CATEGORY, name: noCategory, hue: null };
   let shown = 0;
-  let filtered = 0;
-  let usesNone = false;
   const columns: ReleaseColumn[] = projects.map((p) => {
-    const all = cards.get(p._id) ?? [];
-    const visible = all.filter((c) => matches(c, filters));
+    const visible = cards.get(p._id) ?? [];
     shown += visible.length;
-    filtered += all.length - visible.length;
     const stages = emptyStages();
-    for (const c of visible) stages[c.stage]++;
     const byCategory = new Map<string, RoadmapCard[]>();
     for (const c of visible) {
-      if (c.category === NO_CATEGORY) usesNone = true;
-      const list = byCategory.get(c.category) ?? [];
+      stages[c.stage]++;
+      let list = byCategory.get(c.category);
+      if (!list) {
+        list = [];
+        byCategory.set(c.category, list);
+      }
       list.push(c);
-      byCategory.set(c.category, list);
     }
-    if (all.some((c) => c.category === NO_CATEGORY)) usesNone = true;
     const groups = [...infos, none].filter((info) => byCategory.has(info.key)).map((info) => ({ ...info, cards: byCategory.get(info.key)! }));
     return {
       id: p._id,
@@ -322,23 +367,41 @@ function progressRow(key: string, name: string, hue: number | null, project: Pro
   };
 }
 
+export interface ProgressData {
+  rows: ProgressRow[];
+  categories: CategoryInfo[];
+  filtered: number;
+  grouped: boolean;
+}
+
+/** Progress rows plus the filter bar metadata (categories, filtered count, grouped flag) in one pass. */
+export function computeProgressData(input: RoadmapInput, filters: RoadmapFilters, rows: ProgressRows, noCategory: string): ProgressData {
+  const { projects, labels, cards, filtered, usesNone } = cardsByProject(input, filters);
+  const infos = categoryInfos(labels);
+  const none: CategoryInfo = { key: NO_CATEGORY, name: noCategory, hue: null };
+  let result: ProgressRow[];
+  if (rows === 'projects') {
+    result = projects.map((p) => progressRow(p._id, p.name, p.hue ?? null, p, cards.get(p._id) ?? []));
+  } else {
+    const byCategory = new Map<string, RoadmapCard[]>();
+    for (const p of projects) {
+      for (const c of cards.get(p._id) ?? []) {
+        let list = byCategory.get(c.category);
+        if (!list) {
+          list = [];
+          byCategory.set(c.category, list);
+        }
+        list.push(c);
+      }
+    }
+    result = [...infos, none].filter((i) => byCategory.has(i.key)).map((i) => progressRow(i.key, i.name, i.hue, null, byCategory.get(i.key)!));
+  }
+  return { rows: result, categories: usesNone ? [...infos, none] : infos, filtered, grouped: labels.length > 0 };
+}
+
 /** One row per project, or per category across the projects. */
 export function computeProgress(input: RoadmapInput, filters: RoadmapFilters, rows: ProgressRows, noCategory: string): ProgressRow[] {
-  const { projects, labels, cards } = cardsByProject(input);
-  if (rows === 'projects') {
-    return projects.map((p) => progressRow(p._id, p.name, p.hue ?? null, p, (cards.get(p._id) ?? []).filter((c) => matches(c, filters))));
-  }
-  const byCategory = new Map<string, RoadmapCard[]>();
-  for (const p of projects) {
-    for (const c of cards.get(p._id) ?? []) {
-      if (!matches(c, filters)) continue;
-      const list = byCategory.get(c.category) ?? [];
-      list.push(c);
-      byCategory.set(c.category, list);
-    }
-  }
-  const infos = [...categoryInfos(labels), { key: NO_CATEGORY, name: noCategory, hue: null }];
-  return infos.filter((i) => byCategory.has(i.key)).map((i) => progressRow(i.key, i.name, i.hue, null, byCategory.get(i.key)!));
+  return computeProgressData(input, filters, rows, noCategory).rows;
 }
 
 // ---------------------------------------------------------------- Time axis
@@ -463,11 +526,15 @@ export interface ExportOptions {
   showGoals: boolean;
 }
 
-/** Only public issues, before anything else is computed: the rest never reaches the export. */
-function publicInput(input: RoadmapInput): RoadmapInput {
-  const issues = [...input.issues].filter((i) => i.public === true && i.teamId === input.team._id && i.deletedAt === undefined);
+/** Only public issues (and chosen projects when specified), before anything else is computed: the rest never reaches the export. */
+function publicInput(input: RoadmapInput, options?: ExportOptions): RoadmapInput {
+  const projectSet = options?.projects ? new Set(options.projects) : null;
+  const issues: Issue[] = [];
   const cards = new Map<string, PublicCard>();
-  for (const i of issues) {
+  for (const i of input.issues) {
+    if (i.public !== true || i.teamId !== input.team._id || i.deletedAt !== undefined) continue;
+    if (projectSet && (!i.projectId || !projectSet.has(i.projectId))) continue;
+    issues.push(i);
     const card = input.cards.get(i._id);
     if (card) cards.set(i._id, card);
   }
@@ -478,7 +545,7 @@ const chosen = (options: ExportOptions, id: string) => options.projects === null
 
 /** The release view for the image export: public issues only, nothing that identifies an issue. */
 export function exportRoadmap(input: RoadmapInput, options: ExportOptions, noCategory: string): ExportColumn[] {
-  const view = computeRelease(publicInput(input), { publicOnly: true, categories: [], stages: [] }, noCategory);
+  const view = computeRelease(publicInput(input, options), { publicOnly: true, categories: [], stages: [] }, noCategory);
   return view.columns
     .filter((c) => chosen(options, c.id) && (options.includeEmpty || c.total > 0))
     .map((c) => ({
@@ -499,7 +566,7 @@ export function exportRoadmap(input: RoadmapInput, options: ExportOptions, noCat
 
 /** The progress view for the image export: public issues only, rows without issue lists. */
 export function exportProgress(input: RoadmapInput, options: ExportOptions, rows: ProgressRows, noCategory: string): ExportRow[] {
-  const list = computeProgress(publicInput(input), { publicOnly: true, categories: [], stages: [] }, rows, noCategory);
+  const list = computeProgress(publicInput(input, options), { publicOnly: true, categories: [], stages: [] }, rows, noCategory);
   return list
     .filter((r) => (rows === 'categories' || chosen(options, r.key)) && (options.includeEmpty || r.total > 0))
     .map((r) => ({

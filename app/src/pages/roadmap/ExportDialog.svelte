@@ -117,10 +117,17 @@
         if (mine === run) busy = false;
       }
     }, 200);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      run++;
+    };
   });
   $effect(() => () => {
-    if (url) URL.revokeObjectURL(url);
+    run++;
+    if (url) {
+      URL.revokeObjectURL(url);
+      url = null;
+    }
   });
 
   function close() {

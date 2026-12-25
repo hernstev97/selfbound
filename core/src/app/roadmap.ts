@@ -8,7 +8,7 @@ import { msg, t } from '../i18n.ts';
 import { Slice } from '../observable.ts';
 import {
   computeAxis,
-  computeProgress,
+  computeProgressData,
   computeRelease,
   dayOf,
   exportProgress,
@@ -17,6 +17,7 @@ import {
   ZOOM_DAYS,
   ZOOMS,
   type Axis,
+  type CategoryInfo,
   type ExportColumn,
   type ExportOptions,
   type ExportRow,
@@ -54,6 +55,9 @@ export interface RoadmapUi {
 export interface ProgressView {
   rows: ProgressRow[];
   axis: Axis;
+  categories: CategoryInfo[];
+  filtered: number;
+  grouped: boolean;
 }
 
 /** What the export dialog draws: branding plus the public-only data. */
@@ -146,8 +150,10 @@ export class RoadmapController {
   }
 
   #leave() {
-    if (this.#timer) clearTimeout(this.#timer);
-    this.#timer = null;
+    if (this.#timer) {
+      clearTimeout(this.#timer);
+      this.#timer = null;
+    }
     this.#stopWatch();
     this.exportOpen.set(false);
     if (this.ui.get().team !== null) this.ui.set(INITIAL);
@@ -229,9 +235,14 @@ export class RoadmapController {
       return;
     }
     const none = t('No category');
-    this.release.set(computeRelease(input, ui.filters, none));
-    const rows = computeProgress(input, ui.filters, ui.rows, none);
-    this.progress.set({ rows, axis: computeAxis(rows, dayOf(Date.now()), ZOOM_DAYS[ui.zoom]) });
+    if (ui.tab === 'release') {
+      this.release.set(computeRelease(input, ui.filters, none));
+      if (this.progress.get() !== null) this.progress.set(null);
+    } else {
+      const data = computeProgressData(input, ui.filters, ui.rows, none);
+      this.progress.set({ ...data, axis: computeAxis(data.rows, dayOf(Date.now()), ZOOM_DAYS[ui.zoom]) });
+      if (this.release.get() !== null) this.release.set(null);
+    }
     // A focused card that went away (filter, moved): no focus.
     if (ui.focus && !this.#order().includes(ui.focus)) this.ui.set({ ...this.ui.get(), focus: null });
   }
@@ -327,11 +338,16 @@ export class RoadmapController {
   // ---------------------------------------------------------------- Progress view
 
   setRows(rows: ProgressRows) {
+    if (this.ui.get().rows === rows) return;
     this.#update({ rows, expanded: [], focus: null });
   }
 
   setZoom(zoom: Zoom) {
-    this.#update({ zoom });
+    if (this.ui.get().zoom === zoom) return;
+    this.#update({ zoom }, false);
+    // Zoom only changes the time axis span, not the rows or issues.
+    const current = this.progress.get();
+    if (current) this.progress.set({ ...current, axis: computeAxis(current.rows, dayOf(Date.now()), ZOOM_DAYS[zoom]) });
   }
 
   zoomBy(step: 1 | -1) {

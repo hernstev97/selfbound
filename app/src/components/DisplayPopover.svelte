@@ -17,8 +17,11 @@
       const target = e.target as Element;
       if (!node.contains(target) && !target.closest('[data-testid="display-button"]')) app.displayOpen.set(false);
     };
-    setTimeout(() => window.addEventListener('pointerdown', onDown));
-    return () => window.removeEventListener('pointerdown', onDown);
+    const timer = setTimeout(() => window.addEventListener('pointerdown', onDown));
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointerdown', onDown);
+    };
   }
 </script>
 

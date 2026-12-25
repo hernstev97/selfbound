@@ -19,9 +19,10 @@
       open = false;
       trigger?.focus();
     };
-    setTimeout(() => window.addEventListener('pointerdown', onDown));
+    const timer = setTimeout(() => window.addEventListener('pointerdown', onDown));
     window.addEventListener('keydown', onKey, true);
     return () => {
+      clearTimeout(timer);
       window.removeEventListener('pointerdown', onDown);
       window.removeEventListener('keydown', onKey, true);
     };

@@ -13,7 +13,7 @@
   import { parsePath } from '@selfbound/core';
   import { t } from '@selfbound/core/i18n';
   import { languageLabel } from '../lib/languages.ts';
-  import { highlightReady, loadHighlight, needsHighlight } from '../lib/highlightLoad.ts';
+  import { fenceGrammars, grammarsReady, loadGrammars } from '../lib/highlightLoad.ts';
   import { cardEmbeds, driveEmbeds, highlightVersion, onHighlightChange, onMarkdownReady, renderMarkdown, setLinkKeys, withoutAgentDetails } from '../lib/markdown.ts';
   import LangPicker from './LangPicker.svelte';
   import type { ViewerImage } from './pr/ImageViewer.svelte';
@@ -32,14 +32,19 @@
   let { markdown, class: cls = '', ontoggle, onlang, onimage, keep }: Props = $props();
   let ready = $state(false);
   let colors = $state(highlightVersion());
+  const grammars = $derived(fenceGrammars(markdown));
   $effect(() => {
     const meta = app.store.meta.get();
     if (meta) setLinkKeys(meta.teams.flatMap((team) => [team.key, ...(team.previousKeys ?? [])]));
-    return onMarkdownReady(() => (ready = true));
   });
+  $effect(() => onMarkdownReady(() => (ready = true)));
   $effect(() => {
     colors = highlightVersion(); // a change between init and now
-    return onHighlightChange(() => (colors = highlightVersion()));
+    return onHighlightChange((loaded) => {
+      if (grammars.length === 0) return;
+      if (loaded && !grammars.some((g) => loaded.includes(g))) return;
+      colors = highlightVersion();
+    });
   });
   const html = $derived.by(() => {
     void colors; // render again once highlighting is loaded or the theme changed
@@ -47,7 +52,7 @@
   });
 
   $effect(() => {
-    if (ready && needsHighlight(markdown) && !highlightReady(markdown)) loadHighlight(markdown).catch(() => {}); // if loading fails, the block stays plain
+    if (ready && grammars.length > 0 && !grammarsReady(grammars)) loadGrammars(grammars).catch(() => {}); // if loading fails, the block stays plain
   });
 
   let root = $state<HTMLElement>();
