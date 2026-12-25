@@ -54,8 +54,44 @@ export function checkName(name: string, what: string, max = 100): string {
   return trimmed;
 }
 
-export async function getTeam(ctx: QueryCtx, teamId: Id<'teams'>): Promise<Doc<'teams'>> {
-  return (await ctx.db.get('teams', teamId)) ?? notFound('The team');
+/** Transaction-scoped read cache for bulk mutations (avoids re-reading unchanged master data per issue). */
+export class ValidationCache {
+  private readonly teams = new Map<Id<'teams'>, Doc<'teams'> | null>();
+  private readonly labels = new Map<Id<'labels'>, Doc<'labels'> | null>();
+  private readonly labelGroups = new Map<Id<'labelGroups'>, Doc<'labelGroups'> | null>();
+  private readonly projects = new Map<Id<'projects'>, Doc<'projects'> | null>();
+  private readonly models = new Map<string, Doc<'models'> | null>();
+  today?: string;
+
+  async team(ctx: QueryCtx, teamId: Id<'teams'>): Promise<Doc<'teams'> | null> {
+    if (!this.teams.has(teamId)) this.teams.set(teamId, await ctx.db.get('teams', teamId));
+    return this.teams.get(teamId) ?? null;
+  }
+
+  async label(ctx: QueryCtx, labelId: Id<'labels'>): Promise<Doc<'labels'> | null> {
+    if (!this.labels.has(labelId)) this.labels.set(labelId, await ctx.db.get('labels', labelId));
+    return this.labels.get(labelId) ?? null;
+  }
+
+  async labelGroup(ctx: QueryCtx, groupId: Id<'labelGroups'>): Promise<Doc<'labelGroups'> | null> {
+    if (!this.labelGroups.has(groupId)) this.labelGroups.set(groupId, await ctx.db.get('labelGroups', groupId));
+    return this.labelGroups.get(groupId) ?? null;
+  }
+
+  async project(ctx: QueryCtx, projectId: Id<'projects'>): Promise<Doc<'projects'> | null> {
+    if (!this.projects.has(projectId)) this.projects.set(projectId, await ctx.db.get('projects', projectId));
+    return this.projects.get(projectId) ?? null;
+  }
+
+  async model(ctx: QueryCtx, provider: string, modelId: string): Promise<Doc<'models'> | null> {
+    const key = `${provider}\0${modelId}`;
+    if (!this.models.has(key)) this.models.set(key, await modelRow(ctx, provider, modelId));
+    return this.models.get(key) ?? null;
+  }
+}
+
+export async function getTeam(ctx: QueryCtx, teamId: Id<'teams'>, cache?: ValidationCache): Promise<Doc<'teams'>> {
+  return (cache ? await cache.team(ctx, teamId) : await ctx.db.get('teams', teamId)) ?? notFound('The team');
 }
 
 /** Knowledge-only teams get no new issues: none created there, none moved in. */
@@ -74,12 +110,13 @@ export async function checkLabels(
   teamId: Id<'teams'>,
   labelIds: Id<'labels'>[],
   keep: ReadonlySet<Id<'labels'>> = new Set(),
+  cache?: ValidationCache,
 ): Promise<Id<'labels'>[]> {
   const unique = [...new Set(labelIds)];
   if (unique.length > 30) invalid('At most 30 labels per issue.');
   const perGroup = new Map<Id<'labelGroups'>, string[]>();
   for (const labelId of unique) {
-    const label = await ctx.db.get('labels', labelId);
+    const label = cache ? await cache.label(ctx, labelId) : await ctx.db.get('labels', labelId);
     if (!label) notFound('The label', { labelId });
     if (label.archived && !keep.has(labelId)) invalid(`Label "${label.name}" is archived.`, { labelId });
     if (label.teamId && label.teamId !== teamId) {
@@ -89,7 +126,7 @@ export async function checkLabels(
   }
   for (const [groupId, names] of perGroup) {
     if (names.length < 2) continue;
-    const group = await ctx.db.get('labelGroups', groupId);
+    const group = cache ? await cache.labelGroup(ctx, groupId) : await ctx.db.get('labelGroups', groupId);
     if (group?.exclusive) {
       invalid(`Group "${group.name}" allows only one label (chosen: ${names.join(', ')}).`, { groupId });
     }
@@ -97,8 +134,8 @@ export async function checkLabels(
   return unique;
 }
 
-export async function checkProject(ctx: QueryCtx, teamId: Id<'teams'>, projectId: Id<'projects'>) {
-  const project = await ctx.db.get('projects', projectId);
+export async function checkProject(ctx: QueryCtx, teamId: Id<'teams'>, projectId: Id<'projects'>, cache?: ValidationCache) {
+  const project = cache ? await cache.project(ctx, projectId) : await ctx.db.get('projects', projectId);
   if (!project) notFound('The project', { projectId });
   if (project.teamId !== teamId) invalid(`Project "${project.name}" belongs to another team.`, { projectId });
   return project;
@@ -151,9 +188,10 @@ export async function checkModel(
   ctx: QueryCtx,
   choice: ModelChoice,
   opts: { keep?: ModelChoice | null; undo?: ModelChoice | null } = {},
+  cache?: ValidationCache,
 ): Promise<ModelChoice> {
   const model = normalizeChoice(choice);
-  const row = await modelRow(ctx, model.provider, model.modelId);
+  const row = cache ? await cache.model(ctx, model.provider, model.modelId) : await modelRow(ctx, model.provider, model.modelId);
   const hint = ' Call list_models for the enabled models and their values.';
   if (row && !sameModel(model, opts.keep) && !sameModel(model, opts.undo)) {
     if (row.removedAt !== undefined) invalid(`${row.name} is no longer in the models.dev catalog.`, { model: model.modelId });

@@ -90,15 +90,15 @@ export async function teamByKey(ctx: QueryCtx, key: string): Promise<Doc<'teams'
   return team ?? (await teamByPreviousKey(ctx, key));
 }
 
-/** Reads team keys through a cache, for many identifiers in one function. */
+/** Reads team keys through an in-flight cache, for many identifiers in one function. */
 export function teamKeys(ctx: QueryCtx) {
-  const cache = new Map<Id<'teams'>, string>();
+  const cache = new Map<Id<'teams'>, Promise<string>>();
   return async (issue: Pick<Doc<'issues'>, 'teamId' | 'number'>) => {
-    let key = cache.get(issue.teamId);
-    if (key === undefined) {
-      key = (await ctx.db.get('teams', issue.teamId))?.key ?? '?';
-      cache.set(issue.teamId, key);
+    let pending = cache.get(issue.teamId);
+    if (!pending) {
+      pending = ctx.db.get('teams', issue.teamId).then((team) => team?.key ?? '?');
+      cache.set(issue.teamId, pending);
     }
-    return identifierOf(key, issue.number);
+    return identifierOf(await pending, issue.number);
   };
 }

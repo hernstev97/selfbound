@@ -95,7 +95,7 @@ describe('Sign-in required', () => {
   test('the sweep finds the public functions', async () => {
     const paths = (await publicFunctions()).map((f) => f.path);
     // Spot check: if one of these is missing, the sweep no longer finds the modules.
-    for (const p of ['issues:create', 'issues:bucket', 'meta:get', 'sprints:close', 'teams:setLogo', 'agents:create', 'seed:reset', 'ops:status']) {
+    for (const p of ['issues:create', 'issues:bucket', 'meta:get', 'sprints:close', 'teams:setLogo', 'agents:create', 'seed:reset', 'ops:status', 'ops:agents', 'ops:storage', 'ops:summary']) {
       expect(paths).toContain(p);
     }
     expect(paths.length).toBeGreaterThan(50);

@@ -183,9 +183,18 @@ export async function listDecisions(
   }
 
   const identifierOf = teamKeys(ctx);
+  const issueCache = new Map<Id<'issues'>, Promise<Doc<'issues'> | null>>();
+  const getIssueDoc = (issueId: Id<'issues'>) => {
+    let pending = issueCache.get(issueId);
+    if (!pending) {
+      pending = ctx.db.get('issues', issueId);
+      issueCache.set(issueId, pending);
+    }
+    return pending;
+  };
   const enriched = await Promise.all(
     page.map(async (d) => {
-      const issue = d.issueId ? await ctx.db.get('issues', d.issueId) : null;
+      const issue = d.issueId ? await getIssueDoc(d.issueId) : null;
       return {
         ...d,
         issueIdentifier: issue && issue.deletedAt === undefined ? await identifierOf(issue) : null,

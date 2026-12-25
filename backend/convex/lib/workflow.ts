@@ -20,8 +20,8 @@ import { envVar } from './legacyEnv';
 
 export type State = Doc<'workflowStates'>;
 
-/** Cache per transaction: bulk changes read a team's states only once. */
-const cache = new WeakMap<object, Map<Id<'teams'>, State[]>>();
+/** Cache per transaction: bulk and concurrent calls read a team's states only once. */
+const cache = new WeakMap<object, Map<Id<'teams'>, Promise<State[]>>>();
 
 function cacheOf(ctx: QueryCtx) {
   let map = cache.get(ctx.db);
@@ -30,17 +30,17 @@ function cacheOf(ctx: QueryCtx) {
 }
 
 /** All states of a team (archived ones included), unordered. */
-export async function teamStates(ctx: QueryCtx, teamId: Id<'teams'>): Promise<State[]> {
+export function teamStates(ctx: QueryCtx, teamId: Id<'teams'>): Promise<State[]> {
   const map = cacheOf(ctx);
-  let states = map.get(teamId);
-  if (!states) {
-    states = await ctx.db
+  let pending = map.get(teamId);
+  if (!pending) {
+    pending = ctx.db
       .query('workflowStates')
       .withIndex('by_team', (q) => q.eq('teamId', teamId))
       .take(MAX_STATES_PER_TEAM * 4);
-    map.set(teamId, states);
+    map.set(teamId, pending);
   }
-  return states;
+  return pending;
 }
 
 /** After changing a team's states: read them again. */
