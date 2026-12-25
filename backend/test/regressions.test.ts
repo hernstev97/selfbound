@@ -199,6 +199,59 @@ describe('SVG allowlist and safe logo delivery', () => {
     expect(checkSvgText(svg('<rect width="1"'))).not.toBeNull(); // incomplete
   });
 
+  test('markup inside <style>, malformed CDATA, image-set(), malformed PNG data URLs and url() ReDoS are rejected', () => {
+    // XML child elements nested inside <style> bypass raw-text assumptions under image/svg+xml.
+    const styleElements = [
+      '<style><script>alert(1)</script></style>',
+      '<style><foreignObject><div xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></div></foreignObject></style>',
+      '<style><meta xmlns="http://www.w3.org/1999/xhtml" http-equiv="refresh" content="0;url=https://evil.example"/></style>',
+      '<style><a href="javascript:alert(1)"><rect width="10" height="10"/></a></style>',
+      '<style><set attributeName="href" to="javascript:alert(1)"/></style>',
+      '<style><animate attributeName="href" values="javascript:alert(1)"/></style>',
+      '<style>.a{fill:#fff}<script>alert(1)</script></style>',
+      '<style><![CDATA[.a{fill:#fff}]]><script>alert(1)</script></style>',
+      '<style><![CDATA[.a{fill:#fff}]]><script>alert(1)</script><![CDATA[]]></style>',
+      '<style><![CDATA[.a{fill:#fff}]]><![CDATA[.b{fill:#000}]]></style>',
+      '<style><![CDATA[</style><script>alert(1)</script>]]></style>',
+      '<style><![CDATA[<script>alert(1)</script>]]></style>',
+      '<style>.a{fill:#fff}]]></style>',
+    ];
+    for (const inner of styleElements) {
+      const doc = svg(inner);
+      expect(checkSvgText(doc), inner).not.toBeNull();
+      expect(checkLogo(new TextEncoder().encode(doc), 'image/svg+xml').ok, inner).toBe(false);
+    }
+
+    // CSS image-set() can load external URLs from bare string arguments without url().
+    expect(checkSvgText(svg('<style>.a{background:image-set("https://evil.example/x.png" 1x)}</style>'))).toContain('image-set');
+    expect(checkSvgText(svg('<style>.a{background:-webkit-image-set("https://evil.example/x.png" 1x)}</style>'))).toContain('image-set');
+    expect(checkSvgText(svg('<rect style="background:image-set(\'https://evil.example/x.png\' 1x)" width="10" height="10"/>'))).toContain('image-set');
+    expect(checkSvgText(svg('<rect mask="image-set(\'https://evil.example/x.png\' 1x)" width="10" height="10"/>'))).toContain('image-set');
+
+    // data:image/png must be terminated by ';' or ','.
+    expect(checkSvgText(svg('<image href="data:image/pngx;base64,AAAA"/>'))).toContain('external');
+    expect(checkSvgText(svg('<image href="data:image/png+xml;base64,AAAA"/>'))).toContain('external');
+
+    // Malformed / unclosed url() forms are rejected in linear time (no quadratic ReDoS).
+    expect(checkSvgText(svg('<style>.a{fill:url("#a" "https://evil.example/x.png")}</style>'))).toContain('url()');
+    for (const payload of ['url('.repeat(25_000), 'url(#'.repeat(20_000)]) {
+      const redos = svg(`<style>${payload}</style>`);
+      const started = performance.now();
+      const redosReason = checkSvgText(redos);
+      const elapsedMs = performance.now() - started;
+      expect(redosReason).toContain('url()');
+      expect(elapsedMs).toBeLessThan(50);
+    }
+
+    // Legitimate <style>, CDATA <style>, and PNG data URLs still pass.
+    expect(checkSvgText(svg('<style>.a { fill: #fff; }</style>'))).toBeNull();
+    expect(checkSvgText(svg('<style>g > path { fill: #fff; }</style>'))).toBeNull();
+    expect(checkSvgText(svg('<style><![CDATA[.a { fill: url(#g); }]]></style>'))).toBeNull();
+    expect(checkSvgText(svg('<style>\n  <![CDATA[\n    .a { fill: url("#g"); }\n  ]]>\n</style>'))).toBeNull();
+    expect(checkSvgText(svg('<image href="data:image/png;base64,AAAA"/>'))).toBeNull();
+    expect(checkSvgText(svg('<image href="data:image/png,AAAA"/>'))).toBeNull();
+  });
+
   test('typical logos from design tools pass', () => {
     const illustrator = `<?xml version="1.0" encoding="utf-8"?>
 <!-- Generator: Adobe Illustrator -->
@@ -230,7 +283,9 @@ describe('SVG allowlist and safe logo delivery', () => {
     const response = await t.fetch(`/logo/${storageId}`, { method: 'GET' });
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('image/svg+xml');
-    expect(response.headers.get('content-security-policy')).toBe("default-src 'none'; style-src 'unsafe-inline'");
+    expect(response.headers.get('content-security-policy')).toBe(
+      "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+    );
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
     expect(await response.text()).toBe(content);
     // Logos only: another file in storage and garbage → 404.
@@ -238,11 +293,14 @@ describe('SVG allowlist and safe logo delivery', () => {
     expect((await t.fetch(`/logo/${other}`, { method: 'GET' })).status).toBe(404);
     expect((await t.fetch('/logo/broken', { method: 'GET' })).status).toBe(404);
     // An old logo that no longer passes the stricter check is not served.
-    const old = await t.run(async (ctx) =>
-      await ctx.storage.store(new Blob([svg('<s:script xmlns:s="http://www.w3.org/2000/svg">x</s:script>')], { type: 'image/svg+xml' })),
-    );
-    await t.run(async (ctx) => await ctx.db.patch('teams', f.nova, { logoId: old, logoType: 'image/svg+xml' }));
-    expect((await t.fetch(`/logo/${old}`, { method: 'GET' })).status).toBe(404);
+    for (const bad of [
+      svg('<s:script xmlns:s="http://www.w3.org/2000/svg">x</s:script>'),
+      svg('<style><script>alert(1)</script></style>'),
+    ]) {
+      const old = await t.run(async (ctx) => await ctx.storage.store(new Blob([bad], { type: 'image/svg+xml' })));
+      await t.run(async (ctx) => await ctx.db.patch('teams', f.nova, { logoId: old, logoType: 'image/svg+xml' }));
+      expect((await t.fetch(`/logo/${old}`, { method: 'GET' })).status).toBe(404);
+    }
   });
 });
 
