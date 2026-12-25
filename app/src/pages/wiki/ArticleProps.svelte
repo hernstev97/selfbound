@@ -11,6 +11,7 @@
   let open = $state(false);
   let query = $state('');
   let box = $state<HTMLElement>();
+  let trigger = $state<HTMLButtonElement>();
 
   const chosen = $derived(s.topics.filter((x) => a.topicIds.includes(x.id)));
   const matches = $derived(s.topics.filter((x) => (!x.archived || a.topicIds.includes(x.id)) && x.name.toLowerCase().includes(query.trim().toLowerCase())));
@@ -54,12 +55,28 @@
     </select>
   </label>
   {#each chosen as topic (topic.id)}
-    <span class="chip wiki-topic" style:--hue={topic.hue} data-testid="article-topic">{topic.name}</span>
+    <span class="chip wiki-topic" style:--hue={topic.hue} data-testid="article-topic"><span class="chip-text">{topic.name}</span></span>
   {/each}
   <span class="wiki-topic-picker" bind:this={box}>
-    <button class="chip unset" data-testid="article-topics" disabled={a.deleted} onclick={() => (open = !open)}><span class="icon">{@html ICON.label}</span>{chosen.length ? t('Topics') : t('Topic')}</button>
+    <button class="chip unset" data-testid="article-topics" aria-expanded={open} disabled={a.deleted} bind:this={trigger} onclick={() => (open = !open)}><span class="icon">{@html ICON.label}</span>{chosen.length ? t('Topics') : t('Topic')}</button>
     {#if open}
-      <div class="wiki-menu" role="listbox" aria-label={t('Topics')} data-testid="topic-menu" {@attach backCloses(() => (open = false))}>
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="wiki-menu"
+        role="listbox"
+        tabindex="-1"
+        aria-label={t('Topics')}
+        data-testid="topic-menu"
+        {@attach backCloses(() => (open = false))}
+        onkeydown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            open = false;
+            trigger?.focus();
+          }
+        }}
+      >
         <!-- svelte-ignore a11y_autofocus -->
         <input
           class="input"
@@ -74,7 +91,7 @@
               const hit = s.topics.find((x) => x.name.toLowerCase() === query.trim().toLowerCase());
               if (hit) toggle(hit.id);
               else void create();
-            } else if (e.key === 'Escape') open = false;
+            }
           }}
         />
         {#each matches as topic (topic.id)}

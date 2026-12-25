@@ -22,7 +22,8 @@ export function safeRedirect(raw: string | null, origin: string): string {
   if (!raw) return '/';
   try {
     const url = new URL(raw, origin);
-    if (url.origin !== origin) return '/';
+    // Reject cross-origin targets and normalized protocol-relative paths like `/.//evil.example`.
+    if (url.origin !== origin || !/^\/(?![/\\])/.test(url.pathname)) return '/';
     if (/^\/sign-in\/?$/.test(url.pathname) || url.pathname === '/welcome.html') return '/';
     return url.pathname + url.search + url.hash;
   } catch {

@@ -49,14 +49,31 @@
   const count = $derived(s.groups.reduce((n, g) => n + (g.group === 'done' ? 0 : g.items.length), 0));
   const example = $derived(`${app.currentTeam() ?? 'ACME'}-42`);
 
-  function issues(pr: PrListItem) {
+  type IssueChip = { id: string; key: string; title: string; label: string; icon: string; cls: string };
+  // Compute chip metadata once per unique linked issue instead of rebuilding per PR row.
+  const issueChips = $derived.by(() => {
     void versionSlice.current;
-    const out: { id: string; key: string; title: string; label: string; icon: string; cls: string }[] = [];
+    const map = new Map<string, IssueChip>();
+    for (const g of s.groups) {
+      if (g.collapsed) continue;
+      for (const pr of g.items) {
+        for (const id of pr.issueIds) {
+          if (map.has(id)) continue;
+          const issue = app.store.get(id as IssueId);
+          if (!issue || issue.deletedAt) continue;
+          const state = workflows.of(issue);
+          map.set(id, { id: issue._id, key: issue.key, title: issue.title, label: `${issue.key} · ${issue.title} (${state.name})`, icon: statusIcon(state.status, state.color), cls: mentionClass(state.status) });
+        }
+      }
+    }
+    return map;
+  });
+
+  function issues(pr: PrListItem) {
+    const out: IssueChip[] = [];
     for (const id of pr.issueIds) {
-      const issue = app.store.get(id as IssueId);
-      if (!issue || issue.deletedAt) continue;
-      const state = workflows.of(issue);
-      out.push({ id: issue._id, key: issue.key, title: issue.title, label: `${issue.key} · ${issue.title} (${state.name})`, icon: statusIcon(state.status, state.color), cls: mentionClass(state.status) });
+      const chip = issueChips.get(id);
+      if (chip) out.push(chip);
     }
     return out;
   }

@@ -17,8 +17,11 @@
       const target = e.target as Element;
       if (!node.contains(target) && !target.closest('[data-testid="display-button"]')) app.displayOpen.set(false);
     };
-    setTimeout(() => window.addEventListener('pointerdown', onDown));
-    return () => window.removeEventListener('pointerdown', onDown);
+    const timer = setTimeout(() => window.addEventListener('pointerdown', onDown));
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointerdown', onDown);
+    };
   }
 </script>
 
@@ -27,7 +30,7 @@
   <div class="dp-row">
     <span>{t('Group by')}</span>
     <span class="dp-select">
-      <select data-testid="display-grouping" value={v.display.grouping} onchange={(e) => app.main.setDisplay({ grouping: e.currentTarget.value as Grouping })}>
+      <select aria-label={t('Group by')} data-testid="display-grouping" value={v.display.grouping} onchange={(e) => app.main.setDisplay({ grouping: e.currentTarget.value as Grouping })}>
         {#each def.groupings as g (g)}<option value={g}>{GROUPING_LABEL[g]}</option>{/each}
       </select>
       <span class="icon">{@html ICON.chevronDown}</span>
@@ -37,7 +40,7 @@
     <div class="dp-row">
       <span>{t('Board columns')}</span>
       <span class="dp-select">
-        <select data-testid="display-boardcolumns" value={v.display.boardColumns ?? 'status'} onchange={(e) => app.main.setDisplay({ boardColumns: e.currentTarget.value === 'priority' ? 'priority' : undefined })}>
+        <select aria-label={t('Board columns')} data-testid="display-boardcolumns" value={v.display.boardColumns ?? 'status'} onchange={(e) => app.main.setDisplay({ boardColumns: e.currentTarget.value === 'priority' ? 'priority' : undefined })}>
           <option value="status">{GROUPING_LABEL.status}</option>
           <option value="priority">{GROUPING_LABEL.priority}</option>
         </select>
@@ -50,7 +53,7 @@
       <div class="dp-row">
         <span>{t('Then by')}</span>
         <span class="dp-select">
-          <select data-testid="display-subgrouping" value={v.display.subGrouping ?? 'none'} onchange={(e) => app.main.setDisplay({ subGrouping: e.currentTarget.value as Grouping })}>
+          <select aria-label={t('Then by')} data-testid="display-subgrouping" value={v.display.subGrouping ?? 'none'} onchange={(e) => app.main.setDisplay({ subGrouping: e.currentTarget.value as Grouping })}>
             <option value="none">{GROUPING_LABEL.none}</option>
             {#each subs as g (g)}<option value={g}>{GROUPING_LABEL[g]}</option>{/each}
           </select>
@@ -61,7 +64,7 @@
     <div class="dp-row">
       <span>{t('Group order')}</span>
       <span class="dp-select">
-        <select data-testid="display-grouporder" value={v.display.groupOrder ?? 'asc'} onchange={(e) => app.main.setDisplay({ groupOrder: e.currentTarget.value as GroupOrder })}>
+        <select aria-label={t('Group order')} data-testid="display-grouporder" value={v.display.groupOrder ?? 'asc'} onchange={(e) => app.main.setDisplay({ groupOrder: e.currentTarget.value as GroupOrder })}>
           {#each Object.keys(GROUP_ORDER_LABEL) as o (o)}<option value={o}>{GROUP_ORDER_LABEL[o as GroupOrder]}</option>{/each}
         </select>
         <span class="icon">{@html ICON.chevronDown}</span>
@@ -75,7 +78,7 @@
   <div class="dp-row">
     <span>{t('Sort by')}</span>
     <span class="dp-select">
-      <select data-testid="display-ordering" value={v.display.ordering} onchange={(e) => app.main.setDisplay({ ordering: e.currentTarget.value as Ordering })}>
+      <select aria-label={t('Sort by')} data-testid="display-ordering" value={v.display.ordering} onchange={(e) => app.main.setDisplay({ ordering: e.currentTarget.value as Ordering })}>
         {#each def.orderings as o (o)}<option value={o}>{def.orderingLabels?.[o] ?? ORDERING_LABEL[o]}</option>{/each}
       </select>
       <span class="icon">{@html ICON.chevronDown}</span>
@@ -92,7 +95,7 @@
   <div class="dp-row" style="min-height: 24px">{t('Properties')}</div>
   <div class="dp-props">
     {#each DISPLAY_PROPS as prop (prop)}
-      <button class={['dp-chip', v.display.props.includes(prop) && 'on']} onclick={() => app.main.toggleProp(prop)}>{PROP_LABEL[prop]}</button>
+      <button class={['dp-chip', v.display.props.includes(prop) && 'on']} aria-pressed={v.display.props.includes(prop)} onclick={() => app.main.toggleProp(prop)}>{PROP_LABEL[prop]}</button>
     {/each}
   </div>
   <div class="dp-foot"><button class="btn ghost small" onclick={() => app.main.resetDisplay()}>{t('Restore defaults')}</button></div>

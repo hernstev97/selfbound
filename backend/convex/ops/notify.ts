@@ -44,6 +44,11 @@ export function vapidFromEnv(env: Record<string, string | undefined> = process.e
   return publicKey && privateKey ? { publicKey, privateKey } : null;
 }
 
+/** Whether a VAPID contact subject (VAPID_SUBJECT or SELFBOUND_APP_URL) is configured. */
+export function hasVapidSubject(env: Record<string, string | undefined> = process.env): boolean {
+  return Boolean(env.VAPID_SUBJECT?.trim() || envVar('APP_URL', env)?.trim());
+}
+
 /**
  * VAPID keys plus subject for sending; null = push is not set up. The subject (contact for push
  * services, RFC 8292) is VAPID_SUBJECT, else SELFBOUND_APP_URL. With keys but neither of those set,
@@ -511,10 +516,11 @@ function lines(items: string[]) {
 
 /** Rough Markdown-to-text conversion for the notification preview. */
 export function plainPreview(markdown: string, max = 160) {
-  const text = markdown
+  const head = markdown.slice(0, Math.max(2000, max * 2));
+  const text = head
     .replace(/```[\s\S]*?```/g, ' [Code] ')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ` ${pushText('[Image]')} `)
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/!\[[^\]\[]*\]\([^()]*\)/g, ` ${pushText('[Image]')} `)
+    .replace(/\[([^\]\[]*)\]\([^()]*\)/g, '$1')
     .replace(/^\s{0,3}>\s*\[![A-Za-z]+\][ \t]*/gm, '') // info panel marker, the title stays
     .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
     .replace(/[*_`~]+/g, '')

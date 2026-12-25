@@ -114,6 +114,7 @@ describe('MCP over HTTP', () => {
     const noKey = await t.fetch('/mcp', { method: 'POST', body: '{"jsonrpc":"2.0","id":1,"method":"ping"}' });
     expect(noKey.status).toBe(401);
     expect(noKey.headers.get('www-authenticate')).toBeNull();
+    expect(await noKey.json()).toMatchObject({ jsonrpc: '2.0', id: null });
     expect((await t.fetch('/mcp', { method: 'GET' })).status).toBe(405);
     expect((await t.fetch('/mcp', { method: 'DELETE' })).status).toBe(405);
     expect((await t.fetch('/.well-known/oauth-protected-resource')).status).toBe(404);

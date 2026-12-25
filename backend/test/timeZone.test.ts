@@ -132,10 +132,10 @@ describe('setting', () => {
   });
 
   test('changing the zone changes no stored day', async () => {
-    const { t, owner } = setup();
-    const f = await fixture(owner);
     vi.useFakeTimers();
     vi.setSystemTime(Date.UTC(2026, 9, 11, 12));
+    const { t, owner } = setup();
+    const f = await fixture(owner);
     const { id } = await createOne(owner, f.orb, { status: 'todo', dueDate: '2026-10-20' });
     await owner.mutation(api.issues.update, { ids: [id], patch: { snoozedUntil: '2026-10-15' } });
     const sprint = await owner.mutation(api.sprints.create, { startDate: '2026-10-12', endDate: '2026-10-25' });
@@ -193,6 +193,7 @@ describe('in another zone', () => {
 
   test('morning notification: the configured hour in the instance zone, also in a half-hour zone', async () => {
     vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 9, 11, 1, 0));
     const { t, owner } = setup();
     const f = await fixture(owner);
     await setZone(owner, 'Asia/Kolkata'); // UTC+5:30

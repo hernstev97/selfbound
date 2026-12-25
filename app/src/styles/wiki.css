@@ -245,6 +245,10 @@
   color: inherit;
   font: inherit;
   padding: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .wiki-topic {
   background: oklch(from var(--accent) l c var(--hue) / 0.16);
@@ -323,6 +327,7 @@
 .wiki-source .grow {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .wiki-source-tools {
   display: flex;
@@ -345,17 +350,18 @@
 }
 .wiki-source-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 .wiki-source-row.end {
   justify-content: flex-end;
 }
 .wiki-source-row .input {
-  flex: 1;
+  flex: 1 1 160px;
   min-width: 0;
 }
 .wiki-source-row .input.short {
-  flex: 0 0 170px;
+  flex: 1 1 140px;
 }
 .wiki-revisions .section-title {
   margin-top: 8px;

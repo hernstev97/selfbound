@@ -7,7 +7,7 @@ import { invalid } from './lib/errors';
 import { pushLocale, pushText } from './lib/pushText';
 import { buildPushRequest, pushTopic, type PushTarget, type VapidKeys } from './lib/webpush';
 import { timeZoneOf } from './ops/instance';
-import { claimPending, confirmInApp as runConfirm, finishDelivery, markSeen, morning as runMorning, PRESENCE_MS, readPushSettings, recordResults, vapidForSending, vapidFromEnv } from './ops/notify';
+import { claimPending, confirmInApp as runConfirm, finishDelivery, hasVapidSubject, markSeen, morning as runMorning, PRESENCE_MS, readPushSettings, recordResults, vapidForSending, vapidFromEnv } from './ops/notify';
 import { NOTIFY_KINDS, type NotifyKind, type PushMessage } from './shared/notifyEvents';
 
 // Notifications via Web Push. Events are created in ops/notify.ts; this module holds settings,
@@ -21,8 +21,10 @@ export const config = ownerQuery({
   handler: async (ctx) => {
     const settings = await readPushSettings(ctx);
     const devices = await ctx.db.query('pushSubscriptions').take(50);
+    const vapid = vapidFromEnv();
     return {
-      publicKey: vapidFromEnv()?.publicKey ?? null,
+      publicKey: vapid?.publicKey ?? null,
+      missingSubject: vapid !== null && !hasVapidSubject(),
       events: settings.events,
       morningHour: settings.morningHour,
       timeZone: await timeZoneOf(ctx),
@@ -41,18 +43,52 @@ export const config = ownerQuery({
 });
 
 const MAX_FIELD = 1000;
+const MAX_ERROR_BODY_BYTES = 1024;
+const NUMERIC_LABEL_RE = /^(?:0x[0-9a-f]+|0[0-7]*|\d+)$/i;
+
+/**
+ * Validates a Web Push endpoint URL against SSRF targets.
+ * Returns an error message if rejected, or `null` if acceptable.
+ */
+export function pushEndpointError(endpoint: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return 'Invalid push endpoint.';
+  }
+  if (url.protocol !== 'https:') return 'The push endpoint must use https.';
+  if (url.username || url.password) return 'The push endpoint must not contain credentials.';
+  if (url.port !== '' && url.port !== '443') return 'The push endpoint must use the default HTTPS port.';
+  const rawHost = url.hostname.toLowerCase();
+  if (!rawHost || rawHost.startsWith('[') || rawHost.includes(':')) {
+    return 'The push endpoint must use a public hostname.';
+  }
+  const host = rawHost.replace(/\.+$/, '');
+  if (!host || !host.includes('.')) return 'The push endpoint must use a public hostname.';
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.localdomain') ||
+    host.endsWith('.home.arpa')
+  ) {
+    return 'The push endpoint must use a public hostname.';
+  }
+  const labels = host.split('.');
+  if (labels.some((label) => label.length === 0) || labels.every((label) => NUMERIC_LABEL_RE.test(label))) {
+    return 'The push endpoint must use a public hostname.';
+  }
+  return null;
+}
 
 /** Registers or renews a device (same endpoint = same device). */
 export const subscribe = ownerWriteMutation({
   args: { endpoint: v.string(), p256dh: v.string(), auth: v.string(), device: v.string(), vapidKey: v.string() },
   handler: async (ctx, args) => {
-    let url: URL;
-    try {
-      url = new URL(args.endpoint);
-    } catch {
-      invalid('Invalid push endpoint.');
-    }
-    if (url.protocol !== 'https:') invalid('The push endpoint must use https.');
+    const endpointError = pushEndpointError(args.endpoint);
+    if (endpointError) invalid(endpointError);
     for (const value of [args.endpoint, args.p256dh, args.auth, args.vapidKey]) {
       if (value.length > MAX_FIELD) invalid('Push subscription too large.');
     }
@@ -149,7 +185,37 @@ export const seen = ownerMutation({
 
 type SendResult = { id: Id<'pushSubscriptions'>; ok: boolean; gone: boolean; error?: string };
 
+async function readErrorBody(res: Response, maxBytes = MAX_ERROR_BODY_BYTES): Promise<string> {
+  const reader = res.body?.getReader();
+  if (!reader) return (await res.text().catch(() => '')).slice(0, maxBytes);
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+      const remaining = maxBytes - total;
+      const slice = bytes.byteLength > remaining ? bytes.subarray(0, remaining) : bytes;
+      chunks.push(slice);
+      total += slice.byteLength;
+      if (bytes.byteLength >= remaining) break;
+    }
+  } finally {
+    void reader.cancel();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder('utf-8').decode(out);
+}
+
 async function send(target: PushTarget & { id: Id<'pushSubscriptions'> }, message: PushMessage, vapid: VapidKeys): Promise<SendResult> {
+  const endpointError = pushEndpointError(target.endpoint);
+  if (endpointError) return { id: target.id, ok: false, gone: false, error: endpointError };
   try {
     // `lang` tells the service worker the language of the texts (SELFBOUND_LOCALE).
     const req = await buildPushRequest(target, JSON.stringify({ ...message, lang: pushLocale() }), vapid, {
@@ -157,9 +223,16 @@ async function send(target: PushTarget & { id: Id<'pushSubscriptions'> }, messag
       urgency: 'high',
       topic: await pushTopic(message.tag),
     });
-    const res = await fetch(req.url, { ...req.init, signal: AbortSignal.timeout(15_000) });
-    if (res.ok) return { id: target.id, ok: true, gone: false };
-    const text = (await res.text().catch(() => '')).slice(0, 150);
+    const res = await fetch(req.url, { ...req.init, redirect: 'manual', signal: AbortSignal.timeout(15_000) });
+    if (res.redirected || (res.status >= 300 && res.status < 400)) {
+      void res.body?.cancel();
+      return { id: target.id, ok: false, gone: false, error: `${res.status} redirect not allowed` };
+    }
+    if (res.ok) {
+      void res.body?.cancel();
+      return { id: target.id, ok: true, gone: false };
+    }
+    const text = (await readErrorBody(res, MAX_ERROR_BODY_BYTES).catch(() => '')).slice(0, 150);
     return { id: target.id, ok: false, gone: res.status === 404 || res.status === 410, error: `${res.status} ${text}`.trim() };
   } catch (error) {
     return { id: target.id, ok: false, gone: false, error: error instanceof Error ? error.message : String(error) };

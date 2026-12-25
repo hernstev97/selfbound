@@ -118,7 +118,7 @@
       ondblclick={reset}
       onkeydown={onKeyDown}
     ></div>
-    <section class="split-detail" data-testid="split-detail" aria-label="Issue">
+    <section class="split-detail" data-testid="split-detail" aria-label={t('Issue')}>
       {#if shown}
         <Lazy load={pages.issue} props={{ split: true }} />
       {:else}

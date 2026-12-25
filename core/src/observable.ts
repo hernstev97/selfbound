@@ -7,9 +7,11 @@ export type Listener = () => void;
 export class Slice<T> {
   #value: T;
   #listeners = new Set<Listener>();
+  #onEmpty?: () => void;
 
-  constructor(value: T) {
+  constructor(value: T, onEmpty?: () => void) {
     this.#value = value;
+    this.#onEmpty = onEmpty;
   }
 
   get = (): T => this.#value;
@@ -18,6 +20,7 @@ export class Slice<T> {
     this.#listeners.add(listener);
     return () => {
       this.#listeners.delete(listener);
+      if (this.#listeners.size === 0) this.#onEmpty?.();
     };
   };
 
@@ -50,7 +53,13 @@ export class SliceFamily<K, T> {
   get(key: K): Slice<T> {
     let slice = this.#slices.get(key);
     if (!slice) {
-      slice = new Slice(this.create(key));
+      const created = new Slice(this.create(key), () => {
+        // Free scrolled-out slices on the next microtask unless re-subscribed immediately.
+        queueMicrotask(() => {
+          if (!created.observed && this.#slices.get(key) === created) this.#slices.delete(key);
+        });
+      });
+      slice = created;
       this.#slices.set(key, slice);
     }
     return slice;
@@ -64,10 +73,10 @@ export class SliceFamily<K, T> {
     else slice.set(next ? next(slice.get()) : this.create(key));
   }
 
-  refreshAll() {
+  refreshAll(next?: (key: K, current: T) => T) {
     for (const [key, slice] of this.#slices) {
       if (!slice.observed) this.#slices.delete(key);
-      else slice.set(this.create(key));
+      else slice.set(next ? next(key, slice.get()) : this.create(key));
     }
   }
 

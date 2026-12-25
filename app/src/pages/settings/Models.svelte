@@ -86,9 +86,17 @@
 <style>
   .model-browse {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     align-items: center;
     margin: 20px 0 10px;
+  }
+  .model-browse .dp-select,
+  .model-browse .dp-select select {
+    max-width: 100%;
+  }
+  .model-browse .input {
+    min-width: 180px;
   }
   .warn-text {
     color: var(--warning-text);

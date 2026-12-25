@@ -21,6 +21,7 @@
 
   const uiSlice = fromSlice(app.roadmap.ui);
   const releaseSlice = fromSlice(app.roadmap.release);
+  const progressSlice = fromSlice(app.roadmap.progress);
   const metaSlice = fromSlice(app.store.meta);
   const besideSlice = fromSlice(app.detail.beside);
   const shellSlice = fromSlice(app.shell);
@@ -29,7 +30,7 @@
   const ui = $derived(uiSlice.current);
   const team = $derived(metaSlice.current?.teams.find((x) => x.key === ui.team) ?? null);
   const projects = $derived(metaSlice.current?.projects.filter((p) => p.teamId === team?._id && p.state !== 'canceled') ?? []);
-  const release = $derived(releaseSlice.current);
+  const viewMeta = $derived(ui.tab === 'release' ? releaseSlice.current : progressSlice.current);
   const beside = $derived(besideSlice.current !== null && wideSlice.current && !shellSlice.current.mobile);
   const filterCount = $derived(ui.filters.categories.length + ui.filters.stages.length);
 
@@ -89,12 +90,12 @@
       </div>
     {:else}
       <div class="rm-filters" role="toolbar" aria-label={t('Filter')}>
-        {#each release?.categories ?? [] as c (c.key)}
+        {#each viewMeta?.categories ?? [] as c (c.key)}
           <button class={['rm-chip', ui.filters.categories.includes(c.key) && 'on']} aria-pressed={ui.filters.categories.includes(c.key)} data-testid="roadmap-filter-category" onclick={() => app.roadmap.toggleCategoryFilter(c.key)}>
             {#if c.hue !== null}<span class="rm-dot" style:--hue={c.hue}></span>{/if}{c.name}
           </button>
         {/each}
-        {#if release?.categories.length}<span class="rm-sep" aria-hidden="true"></span>{/if}
+        {#if viewMeta?.categories.length}<span class="rm-sep" aria-hidden="true"></span>{/if}
         {#each STAGES as stage (stage)}
           <button class={['rm-chip', ui.filters.stages.includes(stage) && 'on']} aria-pressed={ui.filters.stages.includes(stage)} data-testid="roadmap-filter-stage" data-stage={stage} onclick={() => app.roadmap.toggleStageFilter(stage)}>
             <span class="rm-stage-dot" data-stage={stage}></span>{STAGE_TEXT[stage]}
@@ -103,8 +104,8 @@
         {#if filterCount > 0}
           <button class="rm-chip plain" data-testid="roadmap-filter-clear" onclick={() => app.roadmap.clearFilters()}><span class="icon">{@html ICON.close}</span>{t('Clear filters')}</button>
         {/if}
-        {#if release && release.filtered > 0}<span class="rm-filter-note">{t('{count} hidden by filters', { count: release.filtered })}</span>{/if}
-        {#if release && !release.grouped}
+        {#if viewMeta && viewMeta.filtered > 0}<span class="rm-filter-note">{t('{count} hidden by filters', { count: viewMeta.filtered })}</span>{/if}
+        {#if viewMeta && !viewMeta.grouped}
           <button class="rm-chip plain" title={t('Pick a label group as categories in the team settings')} onclick={() => app.openTeamSettings(team!.key)}><span class="icon">{@html ICON.label}</span>{t('Choose categories')}</button>
         {/if}
       </div>

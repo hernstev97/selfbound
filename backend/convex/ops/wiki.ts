@@ -459,14 +459,20 @@ export async function searchArticles(ctx: QueryCtx, args: { q: string; teamId?: 
     ...chunks.map((c) => ({ articleId: c.articleId, match: 'text' as const, source: c.text, all: hasAllTerms(c.text, terms) })),
   ];
   const ordered = [...candidates.filter((c) => c.all), ...candidates.filter((c) => !c.all)];
+  const unique: Candidate[] = [];
   const seen = new Set<Id<'articles'>>();
-  const out: ArticleSearchHit[] = [];
   for (const c of ordered) {
-    if (out.length >= limit) break;
     if (seen.has(c.articleId)) continue;
-    const article = c.article ?? (await ctx.db.get('articles', c.articleId));
+    seen.add(c.articleId);
+    unique.push(c);
+    if (unique.length >= limit * 3) break;
+  }
+  const fetched = await Promise.all(unique.map((c) => (c.article ? Promise.resolve(c.article) : ctx.db.get('articles', c.articleId))));
+  const out: ArticleSearchHit[] = [];
+  for (let i = 0; i < unique.length && out.length < limit; i++) {
+    const c = unique[i]!;
+    const article = fetched[i];
     if (!article || article.deletedAt !== undefined) continue;
-    seen.add(article._id);
     out.push({
       id: article._id,
       title: article.title,

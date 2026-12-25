@@ -330,4 +330,15 @@ describe('IndexedDB mirror', () => {
     expect(Object.keys(snap!.buckets)).toEqual(['0', '1']);
     expect((snap!.buckets[1][0] as { title: string }).title).toBe('new');
   });
+
+  test('calls onAccessDenied when a core subscription fails with access_denied', async () => {
+    const client = fakeClient();
+    const denied = vi.fn();
+    const store = new IssueStore(client as never, { cacheName: 'denied-1', onAccessDenied: denied });
+    await store.start();
+    const err = Object.assign(new Error('No access'), { data: { code: 'access_denied' } });
+    client.fail('meta:get', {}, err);
+    expect(denied).toHaveBeenCalledTimes(1);
+    store.stop();
+  });
 });

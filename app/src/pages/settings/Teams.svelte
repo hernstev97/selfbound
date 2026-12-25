@@ -63,6 +63,11 @@
 {/if}
 
 <div class="card-list" data-testid="team-list">
+  {#if !metaSlice.current}
+    <div class="card-row muted">{t('Loading …')}</div>
+  {:else if teams.length === 0}
+    <div class="card-row muted">{t('No teams yet.')}</div>
+  {/if}
   {#each teams as team, i (team._id)}
     <div class="card-row link" data-testid="team-row" data-key={team.key}>
       <button class="row-link" onclick={() => open(team.key)} aria-label={t('Edit {name}', { name: team.name })}></button>

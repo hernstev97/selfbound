@@ -158,6 +158,9 @@
   width: 14ch;
   min-width: 0;
 }
+.plan-name:focus-visible {
+  box-shadow: 0 2px 0 -1px var(--focus-ring);
+}
 .plan-dates {
   display: inline-flex;
   align-items: center;
@@ -417,7 +420,7 @@
   .plan-dates .stat-sub,
   .crumb.sprints-crumb,
   .crumb.sprints-crumb + .crumb-sep,
-  .btn .btn-label {
+  .sprint-head .btn .btn-label {
     display: none;
   }
   .sprint-goal {

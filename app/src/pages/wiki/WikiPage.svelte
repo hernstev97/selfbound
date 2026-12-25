@@ -4,6 +4,7 @@
   // their own, each over the whole screen: /team/KEY/wiki the tree, /wiki/<id> the page.
   import '../../styles/pages.css';
   import '../../styles/detail.css';
+  import '../../styles/overlays.css';
   import '../../styles/wiki.css';
   import { ICON } from '@selfbound/core';
   import { intlLocale, t, tn } from '@selfbound/core/i18n';
@@ -184,6 +185,7 @@
             {/if}
             <textarea
               class="detail-title"
+              aria-label={t('Title')}
               data-testid="article-title"
               rows="1"
               bind:this={titleField}

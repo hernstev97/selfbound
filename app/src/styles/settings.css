@@ -162,6 +162,15 @@
   margin-left: auto;
   text-align: right;
 }
+.page-lead a,
+.card-row .sub a {
+  color: var(--accent-text);
+}
+.page-lead a:hover,
+.card-row .sub a:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 
 .hue-picker {
   position: relative;

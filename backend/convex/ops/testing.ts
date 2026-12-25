@@ -3,7 +3,7 @@ import type { MutationCtx, QueryCtx } from '../_generated/server';
 import type { Actor } from '../lib/actor';
 import { fail, invalid, notFound } from '../lib/errors';
 import { idempotent } from '../lib/idempotency';
-import { LIMITS } from '../shared/constants';
+import { isOwnerKind, LIMITS } from '../shared/constants';
 import { formatReworkComment, TEST_LIMITS, type TestStep } from '../shared/review';
 import { addCommentCore } from './comments';
 import { syncFileRefs } from './files';
@@ -83,7 +83,20 @@ export async function testPlanOf(ctx: QueryCtx, issueId: Id<'issues'>): Promise<
   return planOut(await planRow(ctx, issueId));
 }
 
-export async function testPlansOfTeam(ctx: QueryCtx, teamId: Id<'teams'>) {
+export async function testPlansOfTeam(ctx: QueryCtx, teamId: Id<'teams'>, opts: { inReviewOnly?: boolean } = {}) {
+  if (opts.inReviewOnly) {
+    // Testing page only renders active `in_review` issues: fetch only their plans instead of all historical rows.
+    const inReview = (
+      await ctx.db
+        .query('issues')
+        .withIndex('by_team_status', (q) => q.eq('teamId', teamId).eq('status', 'in_review'))
+        .take(1000)
+    ).filter((i) => i.deletedAt === undefined && i.snoozedUntil === undefined);
+    const rows = await Promise.all(inReview.map((issue) => planRow(ctx, issue._id)));
+    return rows
+      .filter((row): row is Doc<'issueTests'> => row !== null)
+      .map((row) => ({ issueId: row.issueId, steps: row.steps, notes: row.notes ?? null, updatedAt: row.updatedAt }));
+  }
   const rows = await ctx.db
     .query('issueTests')
     .withIndex('by_team', (q) => q.eq('teamId', teamId))
@@ -194,6 +207,7 @@ async function markInboxReviewed(ctx: MutationCtx, actor: Actor, issueId: Id<'is
  * in one transaction.
  */
 export async function approveIssue(ctx: MutationCtx, actor: Actor, args: { issueId: Id<'issues'>; requestId?: string }) {
+  if (!isOwnerKind(actor.kind)) fail('access_denied', 'Only the owner can approve issues.');
   return await idempotent(ctx, actor, args.requestId, 'testing.approve', { ...args }, async () => {
     const issue = await getIssue(ctx, args.issueId);
     if (issue.status !== 'in_review') {
@@ -215,6 +229,7 @@ export async function requestRework(
   actor: Actor,
   args: { issueId: Id<'issues'>; note: string; requestId?: string },
 ) {
+  if (!isOwnerKind(actor.kind)) fail('access_denied', 'Only the owner can request rework.');
   return await idempotent(ctx, actor, args.requestId, 'testing.requestRework', { ...args }, async () => {
     const issue = await getIssue(ctx, args.issueId);
     if (issue.status !== 'in_review') {

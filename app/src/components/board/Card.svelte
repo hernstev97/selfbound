@@ -1,12 +1,32 @@
+<script lang="ts" module>
+  import { locale, t } from '@selfbound/core/i18n';
+  import { tip } from '../../lib/ui.ts';
+
+  let cachedLocale = '';
+  let cachedTips = { status: '', priority: '', unread: '', select: '' };
+  function cardTips() {
+    const loc = locale();
+    if (loc !== cachedLocale) {
+      cachedLocale = loc;
+      cachedTips = {
+        status: tip(t('Change status'), 'issue.status'),
+        priority: tip(t('Set priority'), 'issue.priority'),
+        unread: t('Still unread in the inbox'),
+        select: t('Select'),
+      };
+    }
+    return cachedTips;
+  }
+</script>
+
 <script lang="ts">
   // Card: identifier with team logo, title (whole, wraps), priority, status, labels (stack as in the
   // list, `labelStackHtml`), estimate, due date. Reads the same row state as the list (one slice per issue).
   import type { IssueId, PaletteKind } from '@selfbound/core';
-  import { t } from '@selfbound/core/i18n';
   import { app } from '../../app-instance.ts';
   import { fromSlice } from '../../slice.svelte.ts';
   import { ISSUES_MIME } from '../../lib/issueDrag.ts';
-  import { anchorOf, cellOf, tip } from '../../lib/ui.ts';
+  import { anchorOf, cellOf } from '../../lib/ui.ts';
   import { labelStackHtml, teamLogoHtml } from '../../lib/rowHtml.ts';
   import { drag } from './drag.svelte.ts';
 
@@ -14,10 +34,11 @@
   const list = app.main;
   const row = $derived(fromSlice(list.rows.get(id)));
   const r = $derived(row.current);
-  const STATUS_TIP = tip(t('Change status'), 'issue.status');
-  const PRIORITY_TIP = tip(t('Set priority'), 'issue.priority');
-  const UNREAD_TIP = t('Still unread in the inbox');
-  const SELECT_LABEL = t('Select');
+  const tips = cardTips();
+  const STATUS_TIP = tips.status;
+  const PRIORITY_TIP = tips.priority;
+  const UNREAD_TIP = tips.unread;
+  const SELECT_LABEL = tips.select;
 
   function picker(kind: PaletteKind, cell: HTMLElement) {
     const ids = list.isSelected(id) ? list.selection() : [id];

@@ -66,6 +66,9 @@
   onclick={(e) => {
     if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains('img-viewer-stage')) onclose();
   }}
+  onkeydown={(e) => {
+    if (e.key !== 'Tab') e.stopPropagation();
+  }}
 >
   <div class="img-viewer-bar">
     {#if many}<span class="img-viewer-count tnum" data-testid="image-viewer-count">{index + 1} / {images.length}</span>{/if}

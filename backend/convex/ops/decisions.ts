@@ -183,17 +183,52 @@ export async function listDecisions(
   }
 
   const identifierOf = teamKeys(ctx);
-  const enriched = await Promise.all(
-    page.map(async (d) => {
-      const issue = d.issueId ? await ctx.db.get('issues', d.issueId) : null;
-      return {
-        ...d,
-        issueIdentifier: issue && issue.deletedAt === undefined ? await identifierOf(issue) : null,
-        issueTitle: issue && issue.deletedAt === undefined ? issue.title : null,
-      };
+  const uniqueIssueIds = [...new Set(page.map((d) => d.issueId).filter((id): id is Id<'issues'> => id !== undefined))];
+  const issueMap = new Map<Id<'issues'>, { identifier: string; title: string }>();
+  await Promise.all(
+    uniqueIssueIds.map(async (id) => {
+      const issue = await ctx.db.get('issues', id);
+      if (issue && issue.deletedAt === undefined) {
+        issueMap.set(id, { identifier: await identifierOf(issue), title: issue.title });
+      }
     }),
   );
+  const enriched = page.map((d) => {
+    const meta = d.issueId ? issueMap.get(d.issueId) : undefined;
+    return {
+      ...d,
+      issueIdentifier: meta?.identifier ?? null,
+      issueTitle: meta?.title ?? null,
+    };
+  });
   return { decisions: enriched, openCount, ...(openCountCapped ? { openCountCapped: true } : {}), more };
+}
+
+const openDecisionCounter = (teamId: Id<'teams'>) => `decisions:open:${teamId}`;
+
+/**
+ * Maintains a per-team open decision counter in `counters` so the always-on sidebar badge reads one
+ * tiny counter row per team instead of scanning up to 501 full 50 KB decision documents.
+ * Self-heals on first write for teams created before this counter existed.
+ */
+async function adjustOpenDecisionCount(ctx: MutationCtx, teamId: Id<'teams'>, delta: number) {
+  const name = openDecisionCounter(teamId);
+  const existing = await ctx.db
+    .query('counters')
+    .withIndex('by_name', (q) => q.eq('name', name))
+    .unique();
+  if (existing) {
+    await ctx.db.patch('counters', existing._id, { value: Math.max(0, existing.value + delta) });
+    return;
+  }
+  const open = await ctx.db
+    .query('decisions')
+    .withIndex('by_team_status', (q) => q.eq('teamId', teamId).eq('status', 'open'))
+    .take(DECISION_LIMITS.listMax + 1);
+  // Only persist exact counts; if a legacy team already exceeds listMax, keep falling back until below cap.
+  if (open.length <= DECISION_LIMITS.listMax) {
+    await ctx.db.insert('counters', { name, value: open.length });
+  }
 }
 
 /**
@@ -204,13 +239,21 @@ export async function listDecisions(
 export async function openDecisionCounts(ctx: QueryCtx): Promise<Record<string, number>> {
   const teams = (await ctx.db.query('teams').take(500)).filter((t) => t.decisions === true);
   const counts: Record<string, number> = {};
-  for (const team of teams) {
-    const open = await ctx.db
-      .query('decisions')
-      .withIndex('by_team_status', (q) => q.eq('teamId', team._id).eq('status', 'open'))
-      .take(DECISION_LIMITS.listMax + 1);
-    if (open.length > 0) counts[team._id] = open.length;
-  }
+  const entries = await Promise.all(
+    teams.map(async (team) => {
+      const counter = await ctx.db
+        .query('counters')
+        .withIndex('by_name', (q) => q.eq('name', openDecisionCounter(team._id)))
+        .unique();
+      if (counter) return [team._id, Math.min(counter.value, DECISION_LIMITS.listMax + 1)] as const;
+      const open = await ctx.db
+        .query('decisions')
+        .withIndex('by_team_status', (q) => q.eq('teamId', team._id).eq('status', 'open'))
+        .take(DECISION_LIMITS.listMax + 1);
+      return [team._id, open.length] as const;
+    }),
+  );
+  for (const [id, n] of entries) if (n > 0) counts[id] = n;
   return counts;
 }
 
@@ -250,6 +293,7 @@ export async function createDecisionCore(
     updatedAt: now,
   });
   await syncFileRefs(ctx, id, refText(context, options), now);
+  await adjustOpenDecisionCount(ctx, team._id, 1);
   return { decisionId: id };
 }
 
@@ -266,16 +310,13 @@ export async function updateDecisionCore(
   now: number,
 ) {
   const decision = await getDecisionDoc(ctx, args.id);
+  if (decision.status !== 'open' && (args.title !== undefined || args.context !== undefined || args.options !== undefined)) {
+    invalid(`Cannot edit the question, context or options of a ${decision.status} decision. Reopen it first.`);
+  }
   const patch: Partial<Doc<'decisions'>> = {};
   if (args.title !== undefined) patch.title = checkDecisionTitle(args.title);
   if (args.context !== undefined) patch.context = checkDecisionContext(args.context);
-  if (args.options !== undefined) {
-    const options = checkOptions(args.options);
-    if (decision.status === 'decided' && decision.chosenOptionId && !options.some((o) => o.id === decision.chosenOptionId)) {
-      invalid(`Cannot remove the chosen option "${decision.chosenOptionId}" of a decided decision. Reopen it first.`);
-    }
-    patch.options = options;
-  }
+  if (args.options !== undefined) patch.options = checkOptions(args.options);
   if (args.projectId !== undefined) {
     patch.projectId = args.projectId === null ? undefined : (await checkProject(ctx, decision.teamId, args.projectId))._id;
   }
@@ -303,6 +344,7 @@ export async function resolveDecisionCore(
   now: number,
 ) {
   const decision = await getDecisionDoc(ctx, args.id);
+  const wasOpen = decision.status === 'open';
   const status = args.status ?? 'decided';
   const note = checkDecisionText(args.note, 'The note', DECISION_LIMITS.noteMax);
   if (status === 'dismissed') {
@@ -315,6 +357,7 @@ export async function resolveDecisionCore(
       decidedBy: actor,
       updatedAt: now,
     });
+    if (wasOpen) await adjustOpenDecisionCount(ctx, decision.teamId, -1);
     return { decisionId: decision._id, status: 'dismissed' as const };
   }
 
@@ -342,6 +385,7 @@ export async function resolveDecisionCore(
     decidedBy: actor,
     updatedAt: now,
   });
+  if (wasOpen) await adjustOpenDecisionCount(ctx, decision.teamId, -1);
   return { decisionId: decision._id, status: 'decided' as const, chosenOptionId: chosenOptionId ?? null };
 }
 
@@ -363,6 +407,7 @@ export async function reopenDecisionCore(ctx: MutationCtx, _actor: Actor, id: Id
     decidedBy: undefined,
     updatedAt: now,
   });
+  await adjustOpenDecisionCount(ctx, decision.teamId, 1);
   return { decisionId: decision._id, changed: true };
 }
 
@@ -373,6 +418,7 @@ export async function removeDecision(ctx: MutationCtx, actor: Actor, args: { id:
     const now = Date.now();
     await syncFileRefs(ctx, decision._id, null, now);
     await ctx.db.delete('decisions', decision._id);
+    if (decision.status === 'open') await adjustOpenDecisionCount(ctx, decision.teamId, -1);
     return { removed: true };
   });
 }

@@ -260,12 +260,14 @@ export class TestingController {
     if (this.state.get().team !== null) this.state.set(INITIAL);
   }
 
+  #inReviewCache: { teamId: string; version: number; items: Issue[] } | null = null;
+
   #subscribePlans() {
     const team = this.team();
     if (!team) return;
     if (this.#plansWatch?.teamId === team._id) return;
     this.#stopPlansWatch();
-    const { slice, release } = this.app.store.watch(api.testing.plans, { teamId: team._id });
+    const { slice, release } = this.app.store.watch(api.testing.plans, { teamId: team._id, inReviewOnly: true });
     const update = () => {
       const rows = slice.get();
       if (!rows) return;
@@ -330,11 +332,18 @@ export class TestingController {
 
     if (this.#projectId && !projectMap.has(this.#projectId)) this.#projectId = null;
 
-    const allInReview = team
-      ? this.app.store
-          .all()
-          .filter((i) => i.teamId === team._id && i.status === 'in_review' && i.deletedAt === undefined && i.snoozedUntil === undefined && !i.pending)
-      : [];
+    const version = this.app.store.version.get();
+    let allInReview: Issue[];
+    if (!team) {
+      allInReview = [];
+    } else if (this.#inReviewCache?.teamId === team._id && this.#inReviewCache.version === version) {
+      allInReview = this.#inReviewCache.items;
+    } else {
+      allInReview = this.app.store
+        .all()
+        .filter((i) => i.teamId === team._id && i.status === 'in_review' && i.deletedAt === undefined && i.snoozedUntil === undefined && !i.pending);
+      this.#inReviewCache = { teamId: team._id, version, items: allInReview };
+    }
 
     // Drop skipped ids that are no longer in_review.
     const inReviewIds = new Set(allInReview.map((i) => i._id));
@@ -573,11 +582,11 @@ export class TestingController {
         api.testing.toggleStep,
         { issueId, stepId, done: nextDone },
         (store) => {
-          const plans = store.getQuery(api.testing.plans, { teamId: team._id });
+          const plans = store.getQuery(api.testing.plans, { teamId: team._id, inReviewOnly: true });
           if (plans) {
             store.setQuery(
               api.testing.plans,
-              { teamId: team._id },
+              { teamId: team._id, inReviewOnly: true },
               plans.map((p) => (p.issueId === issueId ? { ...p, steps: p.steps.map((s) => (s.id === stepId ? { ...s, done: nextDone } : s)) } : p)),
             );
           }
@@ -642,21 +651,23 @@ export class TestingController {
   }
 
   openRework() {
-    if (!this.state.get().active || this.#busy) return;
+    const cur = this.state.get();
+    if (!cur.active || this.#busy) return;
     this.#reworkOpen = true;
     this.#reworkFocusTick++;
-    this.#recompute();
+    this.state.set({ ...cur, reworkOpen: true, reworkFocusTick: this.#reworkFocusTick });
   }
 
   closeRework() {
     if (!this.#reworkOpen) return;
     this.#reworkOpen = false;
-    this.#recompute();
+    this.state.set({ ...this.state.get(), reworkOpen: false });
   }
 
   setReworkNote(value: string) {
+    if (this.#reworkNote === value) return;
     this.#reworkNote = value;
-    this.#recompute();
+    this.state.set({ ...this.state.get(), reworkNote: value });
   }
 
   async submitRework() {

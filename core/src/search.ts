@@ -1,7 +1,7 @@
 // Search: fuzzy over identifier and title in memory (uFuzzy), jump by identifier.
 // The server adds full text in descriptions and comments (issues.search), see app/palette.ts.
 import type uFuzzy from '@leeoniya/ufuzzy';
-import type { Issue } from './types.ts';
+import type { Issue, IssueId } from './types.ts';
 import { haystackOf } from './haystack.ts';
 
 // uFuzzy comes as its own chunk right after startup (not in the start bundle). Until then (a few
@@ -43,29 +43,39 @@ export class IssueSearch {
   #version = -1;
   #issues: Issue[] = [];
   #haystack: string[] = [];
-  #byKey = new Map<string, Issue>();
+  #byKey: Map<string, Issue> | null = null;
+  #exactLookup: ((key: string) => Issue | undefined) | null = null;
   #renamed: ReadonlyMap<string, string> = new Map();
 
   /**
    * Rebuild the index only if the issues changed. Deleted ones do not count. `renamed`: team keys
-   * from before a rename → current key, so "OLD-12" finds the issue too.
+   * from before a rename → current key, so "OLD-12" finds the issue too. When `exactLookup` is
+   * provided (e.g. `store.byKey`), exact identifier jumps delegate directly and skip building the
+   * 10k `#byKey` map.
    */
-  prepare(version: number, all: Issue[], renamed: ReadonlyMap<string, string> = new Map()) {
+  prepare(
+    version: number,
+    all: Issue[] | (() => Issue[]),
+    renamed: ReadonlyMap<string, string> = new Map(),
+    exactLookup?: (key: string) => Issue | undefined,
+  ) {
     this.#renamed = renamed;
+    this.#exactLookup = exactLookup ?? null;
     if (version === this.#version) return;
     this.#version = version;
-    this.#issues = all.filter((i) => i.deletedAt === undefined && !i.pending);
+    this.#issues = (typeof all === 'function' ? all() : all).filter((i) => i.deletedAt === undefined && !i.pending);
     this.#haystack = this.#issues.map(haystackOf);
-    this.#byKey = new Map(this.#issues.map((i) => [i.key.toUpperCase(), i]));
+    this.#byKey = null;
   }
 
   /** The issue for the identifier, if the input is one. */
   exact(query: string): Issue | null {
+    const get = this.#exactLookup ?? ((k: string) => (this.#byKey ??= new Map(this.#issues.map((i) => [i.key.toUpperCase(), i]))).get(k));
     for (const candidate of identifierCandidates(query)) {
       const dash = candidate.indexOf('-');
       const current = this.#renamed.get(candidate.slice(0, dash));
-      const hit = this.#byKey.get(candidate) ?? (current ? this.#byKey.get(`${current}${candidate.slice(dash)}`) : undefined);
-      if (hit) return hit;
+      const hit = get(candidate) ?? (current ? get(`${current}${candidate.slice(dash)}`) : undefined);
+      if (hit && hit.deletedAt === undefined && !hit.pending) return hit;
     }
     return null;
   }
@@ -93,19 +103,20 @@ export class IssueSearch {
     const q = query.trim().toLowerCase();
     if (!q) return [];
     const results: Issue[] = [];
-    const seen = new Set<Issue>();
+    const seen = new Set<IssueId>();
+    const add = (issue: Issue) => {
+      if (seen.has(issue._id)) return;
+      seen.add(issue._id);
+      results.push(issue);
+    };
     // An identifier like "kiu-106", "kiu106" or "kiu 106" comes first.
     const hit = this.exact(q);
-    if (hit) {
-      results.push(hit);
-      seen.add(hit);
-    }
+    if (hit) add(hit);
     if (!uf) {
       void loadFuzzy();
       const tokens = q.split(/\s+/);
       for (let i = 0; i < this.#haystack.length && results.length < limit; i++) {
-        const issue = this.#issues[i];
-        if (!seen.has(issue) && tokens.every((token) => this.#haystack[i].includes(token))) results.push(issue);
+        if (tokens.every((token) => this.#haystack[i].includes(token))) add(this.#issues[i]);
       }
       return results;
     }
@@ -119,9 +130,7 @@ export class IssueSearch {
       order = idxs;
     }
     for (const idx of order) {
-      const issue = this.#issues[idx];
-      if (seen.has(issue)) continue;
-      results.push(issue);
+      add(this.#issues[idx]);
       if (results.length >= limit) break;
     }
     return results;

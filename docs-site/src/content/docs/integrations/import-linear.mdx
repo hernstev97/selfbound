@@ -86,7 +86,7 @@ Try the import against a local backend first. If your production instance alread
    node tooling/linear-import/index.ts fetch
    ```
 
-   This writes a snapshot to `~/.local/share/selfbound/import/<timestamp>/`, outside the repository and readable only by you. The console shows counts and identifiers, never titles or text. Add `--dry-run` to fetch and check everything without writing files.
+   This writes a snapshot to `~/.local/share/selfbound/import/<timestamp>/`, outside the repository and readable only by you. The console shows counts and identifiers, never titles or text. Add `--dry-run` to fetch and check everything without writing files. Pass `--time-zone <IANA name>` (for example `--time-zone America/New_York`) if you want Linear cycle dates normalized in a specific time zone instead of your machine's local time zone.
 
 2. **Push** the snapshot into Selfbound, either into the local backend:
 

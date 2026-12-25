@@ -111,7 +111,7 @@ function originOf(value: string | undefined): string | null {
 }
 
 /** The address from SELFBOUND_PUBLIC_SITE_URL (a custom address in front of Convex), else CONVEX_SITE_URL. */
-function oauthBase(env: Record<string, string | undefined>): string | null {
+export function oauthBase(env: Record<string, string | undefined> = process.env): string | null {
   return originOf(envVar('PUBLIC_SITE_URL', env)) ?? originOf(env.CONVEX_SITE_URL);
 }
 

@@ -52,7 +52,26 @@ type Ctx = CanvasRenderingContext2D;
 
 // ---------------------------------------------------------------- Images
 
+const IMAGE_CACHE_MAX = 24;
 const imageCache = new Map<string, Promise<ImageBitmap | HTMLImageElement | null>>();
+let activeRenders = 0;
+const pendingClose: Promise<ImageBitmap | HTMLImageElement | null>[] = [];
+
+function closeImage(promise: Promise<ImageBitmap | HTMLImageElement | null>) {
+  void promise.then((img) => {
+    if (img && 'close' in img && typeof img.close === 'function') img.close();
+  });
+}
+
+function flushClosed() {
+  if (activeRenders > 0 || pendingClose.length === 0) return;
+  for (const p of pendingClose.splice(0)) closeImage(p);
+}
+
+function evictImage(promise: Promise<ImageBitmap | HTMLImageElement | null>) {
+  if (activeRenders > 0) pendingClose.push(promise);
+  else closeImage(promise);
+}
 
 /**
  * Loads an image for the canvas. Through fetch in CORS mode (the query parameter avoids a copy the
@@ -60,29 +79,43 @@ const imageCache = new Map<string, Promise<ImageBitmap | HTMLImageElement | null
  */
 export function loadImage(url: string): Promise<ImageBitmap | HTMLImageElement | null> {
   let promise = imageCache.get(url);
-  if (!promise) {
-    promise = (async () => {
-      try {
-        const response = await fetch(`${url}${url.includes('?') ? '&' : '?'}export=1`, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
-        if (!response.ok) return null;
-        const blob = await response.blob();
-        if (blob.type === 'image/svg+xml') {
-          const img = new Image();
-          const src = URL.createObjectURL(blob);
-          img.src = src;
-          try {
-            await img.decode();
-          } finally {
-            setTimeout(() => URL.revokeObjectURL(src), 0);
-          }
-          return img;
-        }
-        return await createImageBitmap(blob);
-      } catch {
-        return null;
-      }
-    })();
+  if (promise) {
+    // Refresh LRU recency.
+    imageCache.delete(url);
     imageCache.set(url, promise);
+    return promise;
+  }
+  promise = (async () => {
+    try {
+      const response = await fetch(`${url}${url.includes('?') ? '&' : '?'}export=1`, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
+      if (!response.ok) return null;
+      const blob = await response.blob();
+      if (blob.type === 'image/svg+xml') {
+        const img = new Image();
+        const src = URL.createObjectURL(blob);
+        img.src = src;
+        try {
+          await img.decode();
+        } finally {
+          setTimeout(() => URL.revokeObjectURL(src), 0);
+        }
+        return img;
+      }
+      return await createImageBitmap(blob);
+    } catch {
+      return null;
+    }
+  })();
+  // Do not hold cache slots for failed loads so transient errors can retry.
+  void promise.then((img) => {
+    if (img === null && imageCache.get(url) === promise) imageCache.delete(url);
+  });
+  imageCache.set(url, promise);
+  while (imageCache.size > IMAGE_CACHE_MAX) {
+    const oldest = imageCache.keys().next().value!;
+    const evicted = imageCache.get(oldest)!;
+    imageCache.delete(oldest);
+    evictImage(evicted);
   }
   return promise;
 }
@@ -534,43 +567,49 @@ export interface Rendered {
 
 /** Draws the export at the given scale. */
 export async function render(data: ExportData, opts: RenderOptions): Promise<Rendered> {
-  await Promise.all([400, 500, 600, 650, 700].map((w) => document.fonts?.load(`${w} 24px "Inter Variable"`).catch(() => [])));
-  const scale = opts.scale ?? 1;
-  const W = WIDTH[opts.layout];
-  const pad = opts.layout === 'portrait' ? 48 : 72;
-  const frame: Frame = { W, pad, colors: opts.dark ? PALETTE.dark : PALETTE.light, accent: data.accent };
-  const logoUrl = opts.dark ? data.logo.dark : data.logo.light;
-  const urls = opts.view === 'roadmap' ? [...new Set(data.columns.flatMap((c) => c.groups.flatMap((g) => g.cards.map((card) => card.image)).filter((u): u is string => !!u)))] : [];
-  const [logo, ...bitmaps] = await Promise.all([opts.logo && logoUrl ? loadImage(logoUrl) : Promise.resolve(null), ...urls.map(loadImage)]);
-  const images = new Map(urls.map((u, i) => [u, bitmaps[i] ?? null]));
+  activeRenders++;
+  try {
+    await Promise.all([400, 500, 600, 650, 700].map((w) => document.fonts?.load(`${w} 24px "Inter Variable"`).catch(() => [])));
+    const scale = opts.scale ?? 1;
+    const W = WIDTH[opts.layout];
+    const pad = opts.layout === 'portrait' ? 48 : 72;
+    const frame: Frame = { W, pad, colors: opts.dark ? PALETTE.dark : PALETTE.light, accent: data.accent };
+    const logoUrl = opts.dark ? data.logo.dark : data.logo.light;
+    const urls = opts.view === 'roadmap' ? [...new Set(data.columns.flatMap((c) => c.groups.flatMap((g) => g.cards.map((card) => card.image)).filter((u): u is string => !!u)))] : [];
+    const [logo, ...bitmaps] = await Promise.all([opts.logo && logoUrl ? loadImage(logoUrl) : Promise.resolve(null), ...urls.map(loadImage)]);
+    const images = new Map(urls.map((u, i) => [u, bitmaps[i] ?? null]));
 
-  const measure = scratch();
-  const headH = header(null, data, opts, frame, logo ?? null);
-  const layout = opts.view === 'roadmap' ? roadmapLayout(measure, data, opts, frame, images) : null;
-  const bodyH = layout ? layout.height : progressHeight(data.rows) + 24;
-  const full = headH + bodyH + legend(null, opts, frame, 0) + pad;
-  const H = Math.min(MAX_HEIGHT, Math.ceil(full));
+    const measure = scratch();
+    const headH = header(null, data, opts, frame, logo ?? null);
+    const layout = opts.view === 'roadmap' ? roadmapLayout(measure, data, opts, frame, images) : null;
+    const bodyH = layout ? layout.height : progressHeight(data.rows) + 24;
+    const full = headH + bodyH + legend(null, opts, frame, 0) + pad;
+    const H = Math.min(MAX_HEIGHT, Math.ceil(full));
 
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(W * scale);
-  canvas.height = Math.round(H * scale);
-  const ctx = canvas.getContext('2d')!;
-  ctx.scale(scale, scale);
-  ctx.fillStyle = frame.colors.bg;
-  ctx.fillRect(0, 0, W, H);
-  ctx.textBaseline = 'alphabetic';
-  header(ctx, data, opts, frame, logo ?? null);
-  let y = headH;
-  if (layout) {
-    for (const row of layout.rows) {
-      row.cols.forEach((col, i) => drawColumn(ctx, col, row.boxes[i]!, pad + i * (layout.colW + layout.gap), y, row.h, frame, opts, images));
-      y += row.h + layout.gap;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(W * scale);
+    canvas.height = Math.round(H * scale);
+    const ctx = canvas.getContext('2d')!;
+    ctx.scale(scale, scale);
+    ctx.fillStyle = frame.colors.bg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.textBaseline = 'alphabetic';
+    header(ctx, data, opts, frame, logo ?? null);
+    let y = headH;
+    if (layout) {
+      for (const row of layout.rows) {
+        row.cols.forEach((col, i) => drawColumn(ctx, col, row.boxes[i]!, pad + i * (layout.colW + layout.gap), y, row.h, frame, opts, images));
+        y += row.h + layout.gap;
+      }
+    } else {
+      y += drawProgress(ctx, data, opts, frame, y) + 24;
     }
-  } else {
-    y += drawProgress(ctx, data, opts, frame, y) + 24;
+    legend(ctx, opts, frame, Math.min(y, H - pad - 64));
+    return { canvas, cut: full > MAX_HEIGHT };
+  } finally {
+    activeRenders--;
+    flushClosed();
   }
-  legend(ctx, opts, frame, Math.min(y, H - pad - 64));
-  return { canvas, cut: full > MAX_HEIGHT };
 }
 
 function toBlob(canvas: HTMLCanvasElement): Promise<Blob> {

@@ -13,7 +13,7 @@ const HEADING_SPLIT_CHARS = 1000;
 /** Markdown without URLs: `[text](url)` → text, `![alt](url)` → alt, bare URLs removed. */
 export function plainText(markdown: string) {
   return markdown
-    .replace(/!?\[([^\]\n]*)\]\([^)\s]*(?:\s+"[^"\n]*")?\)/g, '$1')
+    .replace(/!?\[([^\]\[\n]*)\]\([^()\s]*(?:\s+"[^"\n]*")?\)/g, '$1')
     .replace(/<?\bhttps?:\/\/[^\s<>)\]]+>?/g, '')
     .replace(/[ \t]+/g, ' ');
 }

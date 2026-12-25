@@ -43,7 +43,7 @@ const json = (status: number, body: unknown) =>
 const mcp = httpAction(async (ctx, request) => {
   const cfg = oauthConfig();
   const response = await mcpEndpoint(
-    await fromFetchRequest(request),
+    fromFetchRequest(request),
     {
       sha256: sha256Hex,
       today: async () => dayInZone(Date.now(), await ctx.runQuery(internal.instance.timeZone, {})),
@@ -116,12 +116,16 @@ http.route({
   path: '/github',
   method: 'POST',
   handler: httpAction(async (ctx, request) => {
-    const raw = await request.text();
-    const { event, deliveryId, signature } = githubHeaders(request.headers);
     const secret = process.env.GITHUB_WEBHOOK_SECRET ?? '';
+    if (!secret) {
+      console.error('GITHUB_WEBHOOK_SECRET is not set: all webhook deliveries are rejected.');
+      return json(401, { error: 'invalid signature' });
+    }
+    const { event, deliveryId, signature } = githubHeaders(request.headers);
+    if (!signature) return json(401, { error: 'invalid signature' });
+    const raw = await request.text();
     // During a secret rotation the old secret stays valid until all repos are switched (docs/operations.md).
     const previous = process.env.GITHUB_WEBHOOK_SECRET_PREVIOUS ?? '';
-    if (!secret) console.error('GITHUB_WEBHOOK_SECRET is not set: all webhook deliveries are rejected.');
     const valid =
       (await verifySignature(secret, raw, signature)) || (previous !== '' && (await verifySignature(previous, raw, signature)));
     if (!valid) return json(401, { error: 'invalid signature' });
@@ -201,7 +205,7 @@ http.route({
       status: 200,
       headers: {
         'Content-Type': check.contentType,
-        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
         'X-Content-Type-Options': 'nosniff',
         // A storageId always points to the same file (new logo = new id).
         'Cache-Control': 'public, max-age=31536000, immutable',

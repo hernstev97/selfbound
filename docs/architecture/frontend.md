@@ -336,7 +336,7 @@ Browsers that used the app before 2026-10-15 still hold the old `xlr8:*` keys. N
 | `/share?title=…&text=…&url=…` | Share from another app (Web Share Target): creates an issue in the inbox, then `/inbox` |
 | `/oauth/consent?request=…` | Consent page for connectors (claude.ai, ChatGPT), outside the app shell; old path `/oauth/freigabe?anfrage=…` still works |
 
-Filters and display as query parameters: `status`, `prio`, `fteam`, `label` (name if unique, otherwise ID; both are read), `project`, `sprint`, `model` (`provider/modelId`, a provider ID or `none`), `unreviewed=1`, `snoozed=1`, `q` (quick search), `group`, `order` (only when different from the view's default). Vite dev and `vite preview` serve `index.html` for all paths (`appType: 'spa'`); on Vercel the app is renamed to `app.html` at deploy time (`deploy/web/vercel.json`, see [Landing page and sign-in](#landing-page-and-sign-in-welcomehtml-srcwelcome)).
+Filters and display as query parameters: `status`, `prio`, `fteam`, `label` (name if unique, otherwise ID; both are read), `project`, `sprint`, `model` (`provider/modelId`, a provider ID or `none`), `unreviewed=1`, `snoozed=1`, `q` (quick search), `group`, `order` (only when different from the view's default). Vite dev and `vite preview` serve `index.html` for all paths (`appType: 'spa'`); on Vercel the app is renamed to `app.html` at deploy time (`deploy/web/vercel.json`, see [Sign-in page](#sign-in-page-welcomehtml-srcwelcome)).
 
 ## Extension points
 

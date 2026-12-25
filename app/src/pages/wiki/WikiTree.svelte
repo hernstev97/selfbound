@@ -7,6 +7,7 @@
 
   let { state: s }: { state: WikiState } = $props();
 
+  const tabId = $derived(s.rows?.some((r) => r.id === s.articleId) ? s.articleId : s.rows?.[0]?.id);
   let dragging = $state<string | null>(null);
   let over = $state<{ id: string; place: 'before' | 'after' | 'inside' } | null>(null);
 
@@ -55,7 +56,7 @@
         aria-expanded={row.hasChildren ? row.expanded : undefined}
         aria-selected={row.id === s.articleId}
         style:--depth={row.depth}
-        tabindex={row.id === (s.rows.some((r) => r.id === s.articleId) ? s.articleId : s.rows[0].id) ? 0 : -1}
+        tabindex={row.id === tabId ? 0 : -1}
         draggable="true"
         data-testid="wiki-row"
         data-id={row.id}
@@ -93,7 +94,8 @@
         ondragover={(e) => {
           if (!dragging || dragging === row.id) return;
           e.preventDefault();
-          over = { id: row.id, place: placeOf(e) };
+          const place = placeOf(e);
+          if (over?.id !== row.id || over.place !== place) over = { id: row.id, place };
         }}
         ondragleave={() => {
           if (over?.id === row.id) over = null;

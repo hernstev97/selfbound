@@ -158,6 +158,7 @@
         {/if}
         <textarea
           class="detail-title"
+          aria-label={t('Title')}
           data-testid="detail-title"
           rows="1"
           bind:value={title}
@@ -175,18 +176,18 @@
         ></textarea>
 
         <div class="mobile-props">
-          <button class="chip" onclick={(e) => open('status', e)}><span class="icon">{@html statusIcon(d.status, d.statusColor)}</span>{d.statusLabel}</button>
-          <button class="chip" onclick={(e) => open('priority', e)}><span class="icon">{@html PRIORITY_ICON[d.priority]}</span>{d.priorityLabel}</button>
-          <button class="chip" onclick={(e) => open('labels', e)}><span class="icon">{@html ICON.label}</span>{d.labels.length ? d.labels.map((l) => l.name).join(', ') : t('Labels')}</button>
-          <button class={['chip', !d.project && 'unset']} onclick={(e) => open('project', e)}><span class="icon">{@html ICON.projects}</span>{d.project?.name ?? t('Project')}</button>
-          <button class={['chip', !d.sprint && 'unset']} onclick={(e) => open('sprint', e)}><span class="icon">{@html ICON.sprint}</span>{d.sprint?.name ?? t('Sprint')}</button>
-          <button class={['chip', d.estimate === null && 'unset']} onclick={(e) => open('estimate', e)}><span class="icon">{@html ICON.estimate}</span>{d.estimate ?? t('Estimate')}</button>
-          <button class={['chip', !d.due && 'unset']} onclick={(e) => open('due', e)}><span class="icon">{@html ICON.calendar}</span>{d.due?.long ?? t('Due date')}</button>
+          <button class="chip" onclick={(e) => open('status', e)}><span class="icon">{@html statusIcon(d.status, d.statusColor)}</span><span class="chip-text">{d.statusLabel}</span></button>
+          <button class="chip" onclick={(e) => open('priority', e)}><span class="icon">{@html PRIORITY_ICON[d.priority]}</span><span class="chip-text">{d.priorityLabel}</span></button>
+          <button class="chip" onclick={(e) => open('labels', e)}><span class="icon">{@html ICON.label}</span><span class="chip-text">{d.labels.length ? d.labels.map((l) => l.name).join(', ') : t('Labels')}</span></button>
+          <button class={['chip', !d.project && 'unset']} onclick={(e) => open('project', e)}><span class="icon">{@html ICON.projects}</span><span class="chip-text">{d.project?.name ?? t('Project')}</span></button>
+          <button class={['chip', !d.sprint && 'unset']} onclick={(e) => open('sprint', e)}><span class="icon">{@html ICON.sprint}</span><span class="chip-text">{d.sprint?.name ?? t('Sprint')}</span></button>
+          <button class={['chip', d.estimate === null && 'unset']} onclick={(e) => open('estimate', e)}><span class="icon">{@html ICON.estimate}</span><span class="chip-text">{d.estimate ?? t('Estimate')}</span></button>
+          <button class={['chip', !d.due && 'unset']} onclick={(e) => open('due', e)}><span class="icon">{@html ICON.calendar}</span><span class="chip-text">{d.due?.long ?? t('Due date')}</span></button>
           {#if d.snoozable || d.snoozed}
-            <button class={['chip', !d.snoozed && 'unset']} data-testid="issue-snooze" onclick={(e) => open('snooze', e)}><span class="icon">{@html ICON.snooze}</span>{d.snoozed ? t('Snoozed until {date}', { date: d.snoozed.long }) : t('Snooze')}</button>
+            <button class={['chip', !d.snoozed && 'unset']} data-testid="issue-snooze" onclick={(e) => open('snooze', e)}><span class="icon">{@html ICON.snooze}</span><span class="chip-text">{d.snoozed ? t('Snoozed until {date}', { date: d.snoozed.long }) : t('Snooze')}</span></button>
           {/if}
-          <button class={['chip', (!d.model || d.model.source !== 'issue') && 'unset']} data-testid="issue-model" onclick={(e) => open('model', e)}><span class={['icon mi', logoClass(d.model?.logo)]}></span>{d.model?.label ?? t('Model')}</button>
-          <button class={['chip', !d.parent && 'unset']} onclick={(e) => open('parent', e)}><span class="icon">{@html ICON.parent}</span>{d.parent?.key ?? t('Parent')}</button>
+          <button class={['chip', (!d.model || d.model.source !== 'issue') && 'unset']} data-testid="issue-model" onclick={(e) => open('model', e)}><span class={['icon mi', logoClass(d.model?.logo)]}></span><span class="chip-text">{d.model?.label ?? t('Model')}</span></button>
+          <button class={['chip', !d.parent && 'unset']} onclick={(e) => open('parent', e)}><span class="icon">{@html ICON.parent}</span><span class="chip-text">{d.parent?.key ?? t('Parent')}</span></button>
         </div>
 
         <!-- Where the properties column is hidden (phone, narrow split), the roadmap card sits here. -->

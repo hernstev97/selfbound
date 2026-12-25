@@ -4,7 +4,6 @@
   import Sidebar from './Sidebar.svelte';
   import ListPage from '../pages/ListPage.svelte';
   import { overlaysLoaded, pages } from '../lib/pages.ts';
-  import Palette from './Palette.svelte';
   import Toasts from './Toasts.svelte';
   import DetailSkeleton from './DetailSkeleton.svelte';
   import Lazy from './Lazy.svelte';
@@ -59,10 +58,9 @@
       <Lazy load={pages.settings} />
     {/if}
   </main>
-  <Palette />
   {#if overlays.current}
     {@const o = overlays.current}
-    <o.ContextMenu /><o.CreateDialog /><o.NewTeamDialog /><o.KeyHint />
+    <o.Palette /><o.ContextMenu /><o.CreateDialog /><o.NewTeamDialog /><o.KeyHint />
   {/if}
   <Toasts />
   {#if perfSlice.current.enabled}

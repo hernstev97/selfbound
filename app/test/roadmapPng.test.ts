@@ -1,7 +1,7 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { deflateSync } from 'node:zlib';
 import { isPng, pngChunks, stripPng } from '../src/pages/roadmap/png.ts';
-import { fileName } from '../src/pages/roadmap/exportImage.ts';
+import { fileName, loadImage } from '../src/pages/roadmap/exportImage.ts';
 
 // Roadmap export (SELF-113): the PNG keeps image data only, nothing that could carry text.
 
@@ -55,5 +55,43 @@ describe('roadmap PNG', () => {
   test('file names come from the export title only', () => {
     expect(fileName('Emberfall: Früh & „Wild“', 'roadmap', '2026-11-01')).toBe('emberfall-fruh-wild-roadmap-2026-11-01.png');
     expect(fileName('***', 'progress', '2026-11-01')).toBe('roadmap-progress-2026-11-01.png');
+  });
+});
+
+describe('roadmap export image cache', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test('caps decoded ImageBitmap entries at 24 and closes evicted bitmaps', async () => {
+    const bitmaps: { id: number; close: ReturnType<typeof vi.fn> }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, blob: async () => new Blob([new Uint8Array([1])], { type: 'image/png' }) })),
+    );
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => {
+        const bm = { id: bitmaps.length, width: 64, height: 36, close: vi.fn() };
+        bitmaps.push(bm);
+        return bm;
+      }),
+    );
+
+    // Load 24 images: none evicted yet.
+    for (let i = 0; i < 24; i++) await loadImage(`https://example.test/img-${i}.png`);
+    expect(bitmaps).toHaveLength(24);
+    expect(bitmaps.every((b) => b.close.mock.calls.length === 0)).toBe(true);
+
+    // Touch img-0 so img-1 becomes the LRU entry.
+    await loadImage('https://example.test/img-0.png');
+    expect(bitmaps).toHaveLength(24);
+
+    // Loading a 25th image evicts img-1 (LRU) and closes its ImageBitmap, keeping img-0 alive.
+    await loadImage('https://example.test/img-24.png');
+    await Promise.resolve();
+    expect(bitmaps).toHaveLength(25);
+    expect(bitmaps[0]!.close).not.toHaveBeenCalled();
+    expect(bitmaps[1]!.close).toHaveBeenCalledTimes(1);
   });
 });

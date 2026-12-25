@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { api } from '../convex/_generated/api';
 import { DAY_MS } from '../convex/lib/dates';
 import { signBody } from '../convex/lib/github';
+import { reduceGithubPayload } from '../convex/ops/github';
 import { cleanupOld } from '../convex/ops/maintenance';
 import { createOne, fixture, getIssue, historyOf, setup, stateId, type T } from './helpers';
 
@@ -74,6 +75,28 @@ describe('GitHub webhook', () => {
     } finally {
       delete process.env.GITHUB_WEBHOOK_SECRET_PREVIOUS;
     }
+  });
+
+  test('fail-closed: empty GITHUB_WEBHOOK_SECRET rejects even if GITHUB_WEBHOOK_SECRET_PREVIOUS matches', async () => {
+    const { t } = init();
+    const prevPrimary = process.env.GITHUB_WEBHOOK_SECRET;
+    try {
+      process.env.GITHUB_WEBHOOK_SECRET = '';
+      process.env.GITHUB_WEBHOOK_SECRET_PREVIOUS = 'old-secret';
+      expect((await deliver(t, 'push', {}, 'd-fail-closed-1', 'old-secret')).status).toBe(401);
+      delete process.env.GITHUB_WEBHOOK_SECRET;
+      expect((await deliver(t, 'push', {}, 'd-fail-closed-2', 'old-secret')).status).toBe(401);
+    } finally {
+      process.env.GITHUB_WEBHOOK_SECRET = prevPrimary;
+      delete process.env.GITHUB_WEBHOOK_SECRET_PREVIOUS;
+    }
+  });
+
+  test('reduceGithubPayload caps oversized pull_request.body to 65,536 chars', () => {
+    const reduced = reduceGithubPayload('pull_request', pr('opened', { body: 'x'.repeat(100_000) }));
+    const prObj = reduced.pull_request as Record<string, unknown>;
+    expect(typeof prObj.body).toBe('string');
+    expect((prObj.body as string).length).toBe(65_536);
   });
 
   test('linking; a redelivery has no effect; merge closes only "closes" links, never canceled issues', async () => {

@@ -280,7 +280,7 @@ export function vercelInstructions() {
     `If one of ${names.join(', ')} (or any other XLR8_*) is listed from an older setup, rename it. Vercel cannot`,
     'rename and never prints values, so re-enter the value yourself:',
     ...names.flatMap((old) => [`  vercel env add ${old.replace('XLR8', 'SELFBOUND')} production      # then: vercel env rm ${old} production`]),
-    'The Vercel project name (xlr8) stays; it is part of the project, not of the code.',
+    'Your Vercel project name stays; it is part of the project, not of the code.',
   ];
 }
 
@@ -298,7 +298,7 @@ export const CHECKLIST = [
   '      Backup artifacts from before the change keep their old names (xlr8-backup-*) until they expire.',
   '  [ ] Shell profile, .envrc, systemd units or CI of your own that export XLR8_* variables: rename them to SELFBOUND_*.',
   '      Find them with: grep -ls XLR8_ ~/.profile ~/.bashrc ~/.zshrc ~/.config/fish/config.fish',
-  '  [ ] Connectors (claude.ai, Claude Code, Codex): the address xlr8.kiumu.app and mcp.xlr8.kiumu.app stay as they are.',
+  '  [ ] Connectors (claude.ai, Claude Code, Codex): your instance and MCP addresses stay as they are.',
 ];
 
 // ---------- Command line ------------------------------------------------------------------------------------

@@ -113,7 +113,9 @@ export function decorateMentions(root: HTMLElement, source: MentionSource): (() 
     return shown === link.typed ? '' : link.typed;
   };
 
+  let dead = false;
   const paint = (link: (typeof links)[number]) => {
+    if (dead) return;
     const { a } = link;
     const m = mentionInfo(source, link.key);
     link.id = m?.id ?? '';
@@ -172,6 +174,7 @@ export function decorateMentions(root: HTMLElement, source: MentionSource): (() 
     }
   });
   return () => {
+    dead = true;
     stopIssues();
     stopMeta();
     stopSync();

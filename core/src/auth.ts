@@ -20,8 +20,8 @@ import type { ConvexClient } from 'convex/browser';
 import { Slice } from './observable.ts';
 
 /**
- * `denied`: signed in at Clerk, but Convex rejects the token (issuer or JWT template wrong). A token that is
- *   valid but not in SELFBOUND_OWNER_IDS is not `denied`: the queries fail with access_denied instead.
+ * `denied`: signed in at Clerk, but either Convex rejects the token (issuer or JWT template wrong)
+ *   or the backend denies access (`access_denied`: token not in SELFBOUND_OWNER_IDS).
  * `cached`: signed in last time (marker), Clerk has not confirmed yet; the app shows the cache.
  * `offline`: not signed in and Clerk unreachable.
  */
@@ -250,6 +250,12 @@ export class Auth {
   #onServerAuth(ok: boolean) {
     markSignedIn(ok);
     this.status.set(ok ? 'signed-in' : 'denied');
+  }
+
+  /** Called when an authenticated backend query rejects the account with `access_denied`. */
+  deny() {
+    markSignedIn(false);
+    this.status.set('denied');
   }
 
   #connect(clerk: ClerkLike) {

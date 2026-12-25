@@ -148,15 +148,24 @@ const LINKS_MAX = 100;
  * IDs of the issues linked to a PR, without issues in the trash. Empty: the PR is not on the page.
  * Reading the issues makes the page follow a linked issue that is deleted or restored.
  */
-async function linkedIssueIds(ctx: QueryCtx, prId: Id<'pullRequests'>): Promise<Id<'issues'>[]> {
+async function linkedIssueIds(ctx: QueryCtx, prId: Id<'pullRequests'>, issueCache?: Map<Id<'issues'>, Doc<'issues'> | null>): Promise<Id<'issues'>[]> {
   const links = await ctx.db
     .query('issuePullRequests')
     .withIndex('by_pr', (q) => q.eq('prId', prId))
     .take(LINKS_MAX);
+  const uniqueIds = [...new Set(links.map((l) => l.issueId))];
+  const docs = await Promise.all(
+    uniqueIds.map(async (id) => {
+      if (issueCache?.has(id)) return issueCache.get(id)!;
+      const doc = await ctx.db.get('issues', id);
+      issueCache?.set(id, doc);
+      return doc;
+    }),
+  );
   const out: Id<'issues'>[] = [];
-  for (const id of new Set(links.map((l) => l.issueId))) {
-    const issue = await ctx.db.get('issues', id);
-    if (issue && issue.deletedAt === undefined) out.push(id);
+  for (let i = 0; i < uniqueIds.length; i++) {
+    const issue = docs[i];
+    if (issue && issue.deletedAt === undefined) out.push(uniqueIds[i]!);
   }
   return out;
 }
@@ -189,30 +198,49 @@ async function statusOf(ctx: QueryCtx, prId: Id<'pullRequests'>): Promise<PrStat
 }
 
 /** Linked PRs in the given open states with their status and group. Unlinked PRs cost one index read. */
-async function openLinked(ctx: QueryCtx, states: readonly ('open' | 'draft')[]) {
-  const out: { pr: Doc<'pullRequests'>; issueIds: Id<'issues'>[]; input: PrGroupInput; group: PrGroup }[] = [];
-  for (const state of states) {
-    const prs = await ctx.db
-      .query('pullRequests')
-      .withIndex('by_state_updated', (q) => q.eq('state', state))
-      .order('desc')
-      .take(LIST_OPEN_MAX);
-    for (const pr of prs) {
-      const issueIds = await linkedIssueIds(ctx, pr._id);
-      if (!issueIds.length) continue;
-      const input: PrGroupInput = { state: pr.state, status: await statusOf(ctx, pr._id) };
-      out.push({ pr, issueIds, input, group: prGroup(input) });
-    }
-  }
-  return out;
+async function openLinked(ctx: QueryCtx, states: readonly ('open' | 'draft')[], issueCache = new Map<Id<'issues'>, Doc<'issues'> | null>()) {
+  const perState = await Promise.all(
+    states.map((state) =>
+      ctx.db
+        .query('pullRequests')
+        .withIndex('by_state_updated', (q) => q.eq('state', state))
+        .order('desc')
+        .take(LIST_OPEN_MAX),
+    ),
+  );
+  const prs = perState.flat();
+  const linkedLists = await Promise.all(prs.map((pr) => linkedIssueIds(ctx, pr._id, issueCache)));
+  const linkedPrs = prs.flatMap((pr, i) => (linkedLists[i]!.length ? [{ pr, issueIds: linkedLists[i]! }] : []));
+  const statuses = await Promise.all(linkedPrs.map(({ pr }) => statusOf(ctx, pr._id)));
+  return linkedPrs.map(({ pr, issueIds }, i) => {
+    const input: PrGroupInput = { state: pr.state, status: statuses[i]! };
+    return { pr, issueIds, input, group: prGroup(input) };
+  });
 }
 
 const listBase = (pr: Doc<'pullRequests'>) => ({ id: pr._id, repo: pr.repo, number: pr.number, title: pr.title, url: pr.url, state: pr.state, updatedAt: pr.updatedAt });
 
 /** All PRs linked to at least one issue: open ones by group, merged and closed ones of the last 14 days. */
 export async function prList(ctx: QueryCtx, now: number): Promise<PrList> {
+  const issueCache = new Map<Id<'issues'>, Doc<'issues'> | null>();
+  const since = now - DONE_WINDOW_MS;
+  const [openRows, mergedPrs, closedPrs] = await Promise.all([
+    openLinked(ctx, ['open', 'draft'], issueCache),
+    // updatedAt is never before the merge, so this finds every candidate; a comment on an old PR moves
+    // updatedAt, hence the window counts from mergedAt where it is known (closing time is not stored).
+    ctx.db
+      .query('pullRequests')
+      .withIndex('by_state_updated', (q) => q.eq('state', 'merged').gte('updatedAt', since))
+      .order('desc')
+      .take(LIST_DONE_MAX),
+    ctx.db
+      .query('pullRequests')
+      .withIndex('by_state_updated', (q) => q.eq('state', 'closed').gte('updatedAt', since))
+      .order('desc')
+      .take(LIST_DONE_MAX),
+  ]);
   const items: PrListItem[] = [];
-  for (const { pr, issueIds, input, group } of await openLinked(ctx, ['open', 'draft'])) {
+  for (const { pr, issueIds, input, group } of openRows) {
     const blockers = group === 'draft' ? [] : prBlockers(input);
     items.push({
       ...listBase(pr),
@@ -223,21 +251,11 @@ export async function prList(ctx: QueryCtx, now: number): Promise<PrList> {
       ...(input.status?.review ? { review: input.status.review } : {}),
     });
   }
-  // `now` comes from the query (Date.now()): a row past the window stays until the next change reruns it.
-  const since = now - DONE_WINDOW_MS;
-  for (const state of ['merged', 'closed'] as const) {
-    // updatedAt is never before the merge, so this finds every candidate; a comment on an old PR moves
-    // updatedAt, hence the window counts from mergedAt where it is known (closing time is not stored).
-    const prs = await ctx.db
-      .query('pullRequests')
-      .withIndex('by_state_updated', (q) => q.eq('state', state).gte('updatedAt', since))
-      .order('desc')
-      .take(LIST_DONE_MAX);
-    for (const pr of prs) {
-      if ((pr.mergedAt ?? pr.updatedAt) < since) continue;
-      const issueIds = await linkedIssueIds(ctx, pr._id);
-      if (issueIds.length) items.push({ ...listBase(pr), group: 'done', issueIds });
-    }
+  const doneCandidates = [...mergedPrs, ...closedPrs].filter((pr) => (pr.mergedAt ?? pr.updatedAt) >= since);
+  const doneLinks = await Promise.all(doneCandidates.map((pr) => linkedIssueIds(ctx, pr._id, issueCache)));
+  for (let i = 0; i < doneCandidates.length; i++) {
+    const issueIds = doneLinks[i]!;
+    if (issueIds.length) items.push({ ...listBase(doneCandidates[i]!), group: 'done', issueIds });
   }
   const rank = new Map(PR_GROUPS.map((g, i) => [g, i]));
   items.sort((a, b) => rank.get(a.group)! - rank.get(b.group)! || b.updatedAt - a.updatedAt);

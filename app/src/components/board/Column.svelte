@@ -6,7 +6,7 @@
   import { onDestroy, tick } from 'svelte';
   import { CARD_ESTIMATE, CARD_GAP } from '@selfbound/core/board';
   import { t } from '@selfbound/core/i18n';
-  import { buildOffsets, computeVariableWindow, indexAt, statusIcon, type BoardColumn, type IssueId } from '@selfbound/core';
+  import { buildOffsets, computeVariableWindow, indexAt, statusIcon, updateOffsets, type BoardColumn, type IssueId } from '@selfbound/core';
   import { app } from '../../app-instance.ts';
   import { issueDragPayload } from '../../lib/issueDrag.ts';
   import Card from './Card.svelte';
@@ -14,20 +14,34 @@
 
   let { column }: { column: BoardColumn } = $props();
 
-  // Windowing per column. `measured` is a plain cache; `version` tells the offsets to rebuild.
+  // Windowing per column. `measured` is a plain cache; `offsetsBuf` is reused in place when only
+  // card heights change (avoiding full reallocation on every ResizeObserver tick during scrolling).
   let scrollTop = $state(0);
   let height = $state(0);
   let version = $state(0);
   const measured = new Map<IssueId, number>();
-  const offsets = $derived.by(() => {
-    void version;
-    if (measured.size > column.ids.length + 100) {
-      const live = new Set<string>(column.ids);
-      for (const id of measured.keys()) if (!live.has(id)) measured.delete(id);
+  let lastIds: readonly IssueId[] | null = null;
+  let idIndex = new Map<IssueId, number>();
+  let offsetsBuf: Float64Array = new Float64Array(1);
+  let dirtyFrom = 0;
+
+  const layout = $derived.by(() => {
+    const v = version;
+    const ids = column.ids;
+    if (ids !== lastIds) {
+      lastIds = ids;
+      idIndex = new Map(ids.map((id, i) => [id, i]));
+      if (measured.size > ids.length + 100) {
+        for (const id of measured.keys()) if (!idIndex.has(id)) measured.delete(id);
+      }
+      offsetsBuf = buildOffsets(ids, measured, CARD_ESTIMATE, CARD_GAP);
+    } else if (dirtyFrom < ids.length) {
+      updateOffsets(offsetsBuf, dirtyFrom, ids, measured, CARD_ESTIMATE, CARD_GAP);
     }
-    return buildOffsets(column.ids, measured, CARD_ESTIMATE, CARD_GAP);
+    dirtyFrom = ids.length;
+    return { offsets: offsetsBuf, v };
   });
-  const range = $derived(computeVariableWindow(offsets, scrollTop, height));
+  const range = $derived(computeVariableWindow(layout.offsets, scrollTop, height));
   const start = $derived(range.start);
   const end = $derived(range.end);
   const visible = $derived(column.ids.slice(start, end));
@@ -43,7 +57,7 @@
       span(index) {
         const id = column.ids[index];
         const h = measured.get(id);
-        const top = offsets[index] ?? 0;
+        const top = layout.offsets[index] ?? 0;
         return { top, bottom: top + (h ?? CARD_ESTIMATE), measured: h !== undefined };
       },
     });
@@ -56,12 +70,13 @@
       if (el.clientWidth === width) return;
       width = el.clientWidth;
       // Keep the first visible card where it is: everything above it goes back to estimates.
-      const first = indexAt(offsets, el.scrollTop);
-      const inset = el.scrollTop - (offsets[first] ?? 0);
+      const first = indexAt(layout.offsets, el.scrollTop);
+      const inset = el.scrollTop - (layout.offsets[first] ?? 0);
       measured.clear();
       for (const card of el.querySelectorAll<HTMLElement>('.card')) measured.set(card.dataset.id as IssueId, card.offsetHeight);
+      dirtyFrom = 0;
       version++;
-      void tick().then(() => (el.scrollTop = (offsets[first] ?? 0) + inset));
+      void tick().then(() => (el.scrollTop = (layout.offsets[first] ?? 0) + inset));
     });
     resize.observe(el);
     scrollEl = el;
@@ -86,6 +101,8 @@
       // A card entirely above the viewport pushes everything below it: take the difference off the scroll position.
       if (scrollEl && parseFloat(card.style.top) + (old ?? CARD_ESTIMATE) <= scrollEl.scrollTop) shift += h - (old ?? CARD_ESTIMATE);
       measured.set(id, h);
+      const idx = idIndex.get(id);
+      if (idx !== undefined && idx < dirtyFrom) dirtyFrom = idx;
       changed = true;
     }
     if (!changed) return;
@@ -141,25 +158,32 @@
   }}
   ondrop={onDrop}
 >
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <header class="column-head" onclick={() => app.main.toggleColumn(column.key)} title={column.collapsed ? t('Expand') : t('Collapse')}>
-    {#if column.priority !== undefined}
-      <span class="icon mi p-priority p-{column.priority}"></span>
-    {:else}
-      <span class="icon">{@html statusIcon(column.status, column.color)}</span>
-    {/if}
-    <span class="column-name" data-testid="column-name">{column.label}</span>
-    <span class="group-count" data-testid="column-count">{column.ids.length}</span>
+  <header class="column-head">
+    <button
+      type="button"
+      class="column-toggle"
+      data-sound="select"
+      aria-expanded={!column.collapsed}
+      title={column.collapsed ? t('Expand') : t('Collapse')}
+      onclick={() => app.main.toggleColumn(column.key)}
+    >
+      {#if column.priority !== undefined}
+        <span class="icon mi p-priority p-{column.priority}"></span>
+      {:else}
+        <span class="icon">{@html statusIcon(column.status, column.color)}</span>
+      {/if}
+      <span class="column-name" data-testid="column-name">{column.label}</span>
+      <span class="group-count" data-testid="column-count">{column.ids.length}</span>
+    </button>
     {#if !column.collapsed}
-      <span class="bar-spacer"></span>
-      <button class="icon-btn plain small column-add" title={t('Create issue in this column')} aria-label={t('Create issue')} onclick={add}><span class="icon mi ui-plus"></span></button>
+      <button type="button" class="icon-btn plain small column-add" title={t('Create issue in this column')} aria-label={t('Create issue')} onclick={add}><span class="icon mi ui-plus"></span></button>
     {/if}
   </header>
   {#if !column.collapsed}
     <div class="column-scroll" data-testid="column-scroll" onscroll={(e) => (scrollTop = e.currentTarget.scrollTop)} {@attach scroller}>
-      <div class="column-inner" style:height="{offsets[column.ids.length]}px">
+      <div class="column-inner" style:height="{layout.offsets[column.ids.length]}px">
         {#each visible as id, i (id)}
-          <Card {id} top={offsets[start + i]} observe={observeCard} />
+          <Card {id} top={layout.offsets[start + i]} observe={observeCard} />
         {/each}
       </div>
     </div>

@@ -171,6 +171,41 @@ describe('highlighting', () => {
     await highlight.prepare(LANGUAGES.flatMap((l) => (l.grammar ? [l.grammar] : [])));
     for (const lang of LANGUAGES.filter((l) => l.grammar)) expect(highlight.highlightCode(samples[lang.id]!, lang.id), lang.id).toMatch(/<span class="tk/);
   });
+
+  it('caches highlighted code per theme revision and bounds Shiki theme slots', async () => {
+    look.syntax.set(set(readTheme(source('dracula')), readTheme(source('github-light')), 10));
+    await highlight.prepare(['typescript']);
+    const sample = 'const cached = 42; // reuse';
+    const first = highlight.highlightCode(sample, 'ts');
+    expect(first).not.toBeNull();
+    // Alias for the same grammar hits the same cache entry and produces identical HTML.
+    expect(highlight.highlightCode(sample, 'typescript')).toBe(first);
+
+    // Fill beyond the 256-entry LRU limit; entries stay consistent and bounded.
+    for (let i = 0; i < 280; i++) expect(highlight.highlightCode(`const v${i} = ${i};`, 'ts')).toMatch(/<span class="tk/);
+    expect(highlight.highlightCode(sample, 'ts')).toBe(first);
+
+    // Switching themes invalidates cached colors and reuses fixed theme slots (at most 4 in Shiki).
+    const darkTheme: VsTheme = {
+      name: 'Red',
+      type: 'dark',
+      colors: { 'editor.background': '#101010', 'editor.foreground': '#eeeeee' },
+      tokenColors: [{ scope: 'keyword', settings: { foreground: '#ff5555' } }],
+    };
+    const blueTheme: VsTheme = {
+      name: 'Blue',
+      type: 'dark',
+      colors: { 'editor.background': '#101010', 'editor.foreground': '#eeeeee' },
+      tokenColors: [{ scope: 'keyword', settings: { foreground: '#5599ff' } }],
+    };
+    for (let rev = 11; rev <= 22; rev++) {
+      look.syntax.set(set(rev % 2 === 0 ? blueTheme : darkTheme, null, rev));
+    }
+    const recolored = highlight.highlightCode(sample, 'ts')!;
+    expect(recolored).not.toBe(first);
+    expect(recolored).toContain('--d:#5599ff');
+    expect(highlight.loadedThemeCount()).toBeLessThanOrEqual(4);
+  });
 });
 
 describe('code block HTML', () => {

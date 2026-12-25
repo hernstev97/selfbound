@@ -96,29 +96,39 @@ export const ownerName = (env: Record<string, string | undefined> = process.env)
 
 // ---------------------------------------------------------------- Lookup
 
-/** Reference data, cached for the duration of one tool call. */
+/** Reference data, cached as in-flight promises with O(1) maps for the duration of one tool call. */
 class Lookup {
-  private teamList?: Doc<'teams'>[];
-  private labelList?: Doc<'labels'>[];
-  private groupList?: Doc<'labelGroups'>[];
-  private projectList?: Doc<'projects'>[];
-  private sprintCache = new Map<Id<'sprints'>, Doc<'sprints'> | null>();
-  private agentCache = new Map<string, string>();
-  private parentCache = new Map<Id<'issues'>, Doc<'issues'> | null>();
-  private modelCache = new Map<string, Doc<'models'> | null>();
-  private ownerCache?: string;
+  private teamListPromise?: Promise<Doc<'teams'>[]>;
+  private teamByIdPromise?: Promise<Map<Id<'teams'>, Doc<'teams'>>>;
+  private labelListPromise?: Promise<Doc<'labels'>[]>;
+  private labelByIdPromise?: Promise<Map<Id<'labels'>, Doc<'labels'>>>;
+  private groupListPromise?: Promise<Doc<'labelGroups'>[]>;
+  private projectListPromise?: Promise<Doc<'projects'>[]>;
+  private projectByIdPromise?: Promise<Map<Id<'projects'>, Doc<'projects'>>>;
+  private sprintCache = new Map<Id<'sprints'>, Promise<Doc<'sprints'> | null>>();
+  private agentCache = new Map<Id<'agents'>, Promise<string>>();
+  private parentCache = new Map<Id<'issues'>, Promise<Doc<'issues'> | null>>();
+  private modelCache = new Map<string, Promise<Doc<'models'> | null>>();
+  private stateByIdCache = new Map<Id<'teams'>, { states: Promise<State[]>; byId: Promise<Map<Id<'workflowStates'>, State>> }>();
+  private stateNameCache = new Map<Id<'workflowStates'>, Promise<string | null>>();
+  private ownerCache?: Promise<string>;
 
   private readonly ctx: QueryCtx;
   constructor(ctx: QueryCtx) {
     this.ctx = ctx;
   }
 
-  async teams() {
-    this.teamList ??= (await this.ctx.db.query('teams').take(500)).sort((a, b) => a.order - b.order);
-    return this.teamList;
+  teams(): Promise<Doc<'teams'>[]> {
+    return (this.teamListPromise ??= this.ctx.db
+      .query('teams')
+      .take(500)
+      .then((rows) => rows.sort((a, b) => a.order - b.order)));
+  }
+  private teamById(): Promise<Map<Id<'teams'>, Doc<'teams'>>> {
+    return (this.teamByIdPromise ??= this.teams().then((list) => new Map(list.map((t) => [t._id, t]))));
   }
   async team(teamId: Id<'teams'>) {
-    return (await this.teams()).find((t) => t._id === teamId) ?? null;
+    return (await this.teamById()).get(teamId) ?? null;
   }
   /** By current key, else by a key from before a rename (agents may still know the old one). */
   async teamByKey(key: string) {
@@ -128,31 +138,47 @@ class Lookup {
     if (!team) fail('not_found', `Unknown team "${key}". Call list_teams for valid keys.`, { team: key });
     return team;
   }
-  async labels() {
-    this.labelList ??= await this.ctx.db.query('labels').take(2000);
-    return this.labelList;
+  labels(): Promise<Doc<'labels'>[]> {
+    return (this.labelListPromise ??= this.ctx.db.query('labels').take(2000));
   }
-  async groups() {
-    this.groupList ??= await this.ctx.db.query('labelGroups').take(500);
-    return this.groupList;
+  private labelById(): Promise<Map<Id<'labels'>, Doc<'labels'>>> {
+    return (this.labelByIdPromise ??= this.labels().then((list) => new Map(list.map((l) => [l._id, l]))));
   }
-  async projects() {
-    this.projectList ??= await this.ctx.db.query('projects').take(2000);
-    return this.projectList;
+  groups(): Promise<Doc<'labelGroups'>[]> {
+    return (this.groupListPromise ??= this.ctx.db.query('labelGroups').take(500));
   }
-  async sprint(sprintId: Id<'sprints'>) {
-    if (!this.sprintCache.has(sprintId)) this.sprintCache.set(sprintId, await this.ctx.db.get('sprints', sprintId));
-    return this.sprintCache.get(sprintId) ?? null;
+  projects(): Promise<Doc<'projects'>[]> {
+    return (this.projectListPromise ??= this.ctx.db.query('projects').take(2000));
+  }
+  private projectById(): Promise<Map<Id<'projects'>, Doc<'projects'>>> {
+    return (this.projectByIdPromise ??= this.projects().then((list) => new Map(list.map((p) => [p._id, p]))));
+  }
+  sprint(sprintId: Id<'sprints'>): Promise<Doc<'sprints'> | null> {
+    let pending = this.sprintCache.get(sprintId);
+    if (!pending) {
+      pending = this.ctx.db.get('sprints', sprintId);
+      this.sprintCache.set(sprintId, pending);
+    }
+    return pending;
   }
 
-  async states(teamId: Id<'teams'>) {
-    return await teamStates(this.ctx, teamId);
+  states(teamId: Id<'teams'>): Promise<State[]> {
+    return teamStates(this.ctx, teamId);
+  }
+
+  private stateById(teamId: Id<'teams'>): Promise<Map<Id<'workflowStates'>, State>> {
+    const current = this.states(teamId);
+    const cached = this.stateByIdCache.get(teamId);
+    if (cached && cached.states === current) return cached.byId;
+    const byId = current.then((list) => new Map(list.map((s) => [s._id, s])));
+    this.stateByIdCache.set(teamId, { states: current, byId });
+    return byId;
   }
 
   /** Status of an issue (null only for issues from before the workflow migration). */
   async stateOf(issue: Pick<Doc<'issues'>, 'teamId' | 'stateId'>): Promise<State | null> {
     if (!issue.stateId) return null;
-    return (await this.states(issue.teamId)).find((s) => s._id === issue.stateId) ?? null;
+    return (await this.stateById(issue.teamId)).get(issue.stateId) ?? null;
   }
 
   /** Status name for agents, falling back to the status type key. */
@@ -160,8 +186,13 @@ class Lookup {
     return (await this.stateOf(issue))?.name ?? issue.status;
   }
 
-  async stateName(stateId: Id<'workflowStates'>) {
-    return (await this.ctx.db.get('workflowStates', stateId))?.name ?? null;
+  stateName(stateId: Id<'workflowStates'>): Promise<string | null> {
+    let pending = this.stateNameCache.get(stateId);
+    if (!pending) {
+      pending = this.ctx.db.get('workflowStates', stateId).then((s) => s?.name ?? null);
+      this.stateNameCache.set(stateId, pending);
+    }
+    return pending;
   }
 
   /**
@@ -194,9 +225,13 @@ class Lookup {
     return identifierOf((await this.team(issue.teamId))?.key ?? '?', issue.number);
   }
 
-  async parentDoc(parentId: Id<'issues'>) {
-    if (!this.parentCache.has(parentId)) this.parentCache.set(parentId, await this.ctx.db.get('issues', parentId));
-    return this.parentCache.get(parentId) ?? null;
+  parentDoc(parentId: Id<'issues'>): Promise<Doc<'issues'> | null> {
+    let pending = this.parentCache.get(parentId);
+    if (!pending) {
+      pending = this.ctx.db.get('issues', parentId);
+      this.parentCache.set(parentId, pending);
+    }
+    return pending;
   }
 
   async parentIdentifier(parentId: Id<'issues'>) {
@@ -210,10 +245,14 @@ class Lookup {
     return id ? await this.parentIdentifier(id) : null;
   }
 
-  async modelRow(choice: Pick<ModelChoice, 'provider' | 'modelId'>) {
+  modelRow(choice: Pick<ModelChoice, 'provider' | 'modelId'>): Promise<Doc<'models'> | null> {
     const key = modelKey(choice.provider, choice.modelId);
-    if (!this.modelCache.has(key)) this.modelCache.set(key, await modelRow(this.ctx, choice.provider, choice.modelId));
-    return this.modelCache.get(key) ?? null;
+    let pending = this.modelCache.get(key);
+    if (!pending) {
+      pending = modelRow(this.ctx, choice.provider, choice.modelId);
+      this.modelCache.set(key, pending);
+    }
+    return pending;
   }
 
   /** A model choice for agents: IDs, the name, effort if set, and the speed (standard if none is set). */
@@ -270,13 +309,14 @@ class Lookup {
   }
 
   async labelNames(labelIds: Id<'labels'>[]) {
-    const labels = await this.labels();
-    return labelIds.map((id) => labels.find((l) => l._id === id)?.name ?? '?');
+    if (labelIds.length === 0) return [];
+    const byId = await this.labelById();
+    return labelIds.map((id) => byId.get(id)?.name ?? '?');
   }
 
   async projectName(projectId: Id<'projects'> | undefined) {
     if (!projectId) return null;
-    return (await this.projects()).find((p) => p._id === projectId)?.name ?? null;
+    return (await this.projectById()).get(projectId)?.name ?? null;
   }
 
   async actorName(actor: Actor, authorName?: string) {
@@ -285,8 +325,8 @@ class Lookup {
       case OWNER_KIND:
       case LEGACY_OWNER_KIND:
         // Name from the owner's profile (Settings → Profile), else the environment fallback.
-        this.ownerCache ??= (await profileRow(this.ctx))?.name ?? ownerName();
-        return this.ownerCache;
+        this.ownerCache ??= profileRow(this.ctx).then((row) => row?.name ?? ownerName());
+        return await this.ownerCache;
       case 'github':
         return 'GitHub';
       case 'import':
@@ -296,20 +336,24 @@ class Lookup {
       case 'agent': {
         const id = actor.agentId;
         if (!id) return 'Agent';
-        if (!this.agentCache.has(id)) this.agentCache.set(id, (await this.ctx.db.get('agents', id))?.name ?? 'Agent');
-        return `${this.agentCache.get(id)} (agent)`;
+        let pending = this.agentCache.get(id);
+        if (!pending) {
+          pending = this.ctx.db.get('agents', id).then((agent) => agent?.name ?? 'Agent');
+          this.agentCache.set(id, pending);
+        }
+        return `${await pending} (agent)`;
       }
     }
   }
 
   /** Lean view of an issue for lists: only fields that are set. */
   async brief(issue: Doc<'issues'>) {
-    const team = await this.team(issue.teamId);
+    const [team, state] = await Promise.all([this.team(issue.teamId), this.stateOf(issue)]);
     const out: Record<string, unknown> = {
       identifier: identifierOf(team?.key ?? '?', issue.number),
       title: issue.title,
-      status: await this.statusName(issue),
-      statusType: (await this.stateOf(issue))?.type ?? TYPE_OF_STATUS[issue.status],
+      status: state?.name ?? issue.status,
+      statusType: state?.type ?? TYPE_OF_STATUS[issue.status],
       priority: PRIORITY_NAMES[issue.priority],
       team: team?.key ?? '?',
     };
@@ -996,18 +1040,22 @@ const CONTEXT_PREVIEW_MAX = 1000;
 async function decisionOut(
   ctx: QueryCtx,
   lookup: Lookup,
-  d: Doc<'decisions'>,
+  d: Doc<'decisions'> & { issueIdentifier?: string | null; issueTitle?: string | null },
   opts: { fullContext: boolean },
 ) {
-  const team = await lookup.team(d.teamId);
-  const project = await lookup.projectName(d.projectId);
-  const issueDoc = d.issueId ? await ctx.db.get('issues', d.issueId) : null;
-  const issue =
-    issueDoc && issueDoc.deletedAt === undefined
-      ? opts.fullContext
+  const [team, project] = await Promise.all([lookup.team(d.teamId), lookup.projectName(d.projectId)]);
+  let issue: { identifier: string; title: string; status: string } | string | undefined;
+  if (!opts.fullContext && 'issueIdentifier' in d) {
+    // listDecisions already enriched issueIdentifier (null when absent or trashed).
+    issue = d.issueIdentifier ?? undefined;
+  } else if (d.issueId) {
+    const issueDoc = await ctx.db.get('issues', d.issueId);
+    if (issueDoc && issueDoc.deletedAt === undefined) {
+      issue = opts.fullContext
         ? { identifier: await lookup.identifier(issueDoc), title: issueDoc.title, status: await lookup.statusName(issueDoc) }
-        : await lookup.identifier(issueDoc)
-      : undefined;
+        : await lookup.identifier(issueDoc);
+    }
+  }
   const chosen = d.chosenOptionId ? d.options.find((o) => o.id === d.chosenOptionId) : undefined;
   const truncated = !opts.fullContext && d.context !== undefined && d.context.length > CONTEXT_PREVIEW_MAX;
   return {
@@ -1194,6 +1242,7 @@ async function listLabels(ctx: QueryCtx, args: ToolArgs['list_labels']) {
   const lookup = new Lookup(ctx);
   const team = args.team ? await lookup.teamByKey(args.team) : undefined;
   const groups = await lookup.groups();
+  const groupById = new Map(groups.map((g) => [g._id, g]));
   const labels = (await lookup.labels())
     .filter((l) => !l.archived && (!team || !l.teamId || l.teamId === team._id))
     .sort((a, b) => (a.groupId ?? '').localeCompare(b.groupId ?? '') || labelOrder(a, b));
@@ -1201,7 +1250,7 @@ async function listLabels(ctx: QueryCtx, args: ToolArgs['list_labels']) {
   return {
     labels: await Promise.all(
       labels.map(async (l) => {
-        const group = l.groupId ? groups.find((g) => g._id === l.groupId) : undefined;
+        const group = l.groupId ? groupById.get(l.groupId) : undefined;
         const key = `${l.groupId ?? ''}:${l.groupId ? '' : (l.teamId ?? '')}`;
         position.set(key, (position.get(key) ?? 0) + 1);
         return {
@@ -1251,10 +1300,13 @@ async function listStatuses(ctx: QueryCtx, args: ToolArgs['list_statuses']) {
 
 async function listInboxTool(ctx: QueryCtx, args: ToolArgs['list_inbox']) {
   const lookup = new Lookup(ctx);
+  const openEntries = await listOpen(ctx);
+  const loaded = await Promise.all(openEntries.map((entry) => ctx.db.get('issues', entry.issueId)));
   const entries = [];
   let unread = 0;
-  for (const entry of await listOpen(ctx)) {
-    const issue = await ctx.db.get('issues', entry.issueId);
+  for (let i = 0; i < openEntries.length; i++) {
+    const entry = openEntries[i]!;
+    const issue = loaded[i];
     // Deleted and snoozed issues are not in the owner's inbox (a snoozed one comes back with its entry).
     if (!issue || issue.deletedAt !== undefined || issue.snoozedUntil !== undefined) continue;
     const isUnread = entry.readAt === undefined;
@@ -1360,19 +1412,20 @@ async function searchArticlesTool(ctx: QueryCtx, args: ToolArgs['search_articles
   const lookup = new Lookup(ctx);
   const team = args.team ? await lookup.teamByKey(args.team) : undefined;
   const hits = await searchArticles(ctx, { q: args.q, teamId: team?._id, limit: args.limit ?? 20 });
-  const articles = [];
-  for (const hit of hits) {
-    const article = await ctx.db.get('articles', hit.id);
-    const path = await pathTitles(ctx, article?.parentId);
-    articles.push({
-      id: hit.id,
-      title: hit.title,
-      team: (await lookup.team(hit.teamId))?.key ?? '?',
-      ...(path.length ? { path } : {}),
-      match: hit.match,
-      ...(hit.snippet ? { snippet: hit.snippet } : {}),
-    });
-  }
+  const articles = await Promise.all(
+    hits.map(async (hit) => {
+      const [article, hitTeam] = await Promise.all([ctx.db.get('articles', hit.id), lookup.team(hit.teamId)]);
+      const path = await pathTitles(ctx, article?.parentId);
+      return {
+        id: hit.id,
+        title: hit.title,
+        team: hitTeam?.key ?? '?',
+        ...(path.length ? { path } : {}),
+        match: hit.match,
+        ...(hit.snippet ? { snippet: hit.snippet } : {}),
+      };
+    }),
+  );
   return { count: articles.length, articles };
 }
 
@@ -1393,7 +1446,9 @@ async function listArticlesTool(ctx: QueryCtx, args: ToolArgs['list_articles']) 
   const ids = new Set(articles.map((a) => a._id as string));
   for (const a of articles) {
     const key = a.parentId && ids.has(a.parentId) ? a.parentId : '';
-    byParent.set(key, [...(byParent.get(key) ?? []), a]);
+    let siblings = byParent.get(key);
+    if (!siblings) byParent.set(key, (siblings = []));
+    siblings.push(a);
   }
   const ordered: Doc<'articles'>[] = [];
   const walk = (parent: string, depth: number) => {

@@ -16,14 +16,25 @@
 
   const decSlice = fromSlice(app.decisions.state);
   const mobileSlice = fromSlice(app.mobile);
+  const metaSlice = fromSlice(app.store.meta);
   const s = $derived(decSlice.current);
   const d = $derived(s.selected);
   const mobile = $derived(mobileSlice.current);
   const layer = $derived(!mobile ? null : s.mobileDetail && d ? 'detail' : 'list');
-  const teamBadge = $derived(s.team ? app.store.meta.get()?.teams.find((x) => x.key === s.team) : null);
+  const teamBadge = $derived(s.team ? metaSlice.current?.teams.find((x) => x.key === s.team) : null);
   const teamLogoData = $derived(teamBadge ? app.list.teamBadge(teamBadge._id) : null);
 
   let viewer = $state<{ images: ViewerImage[]; index: number } | null>(null);
+  let listEl = $state<HTMLElement | null>(null);
+  let detailEl = $state<HTMLElement | null>(null);
+  const selectedId = $derived(s.selectedId);
+
+  $effect(() => {
+    const id = selectedId;
+    if (detailEl) detailEl.scrollTop = 0;
+    if (!id || !listEl) return;
+    listEl.querySelector<HTMLElement>(`[data-decision-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
+  });
 
   function openViewer(images: ViewerImage[], index: number) {
     viewer = { images, index };
@@ -141,7 +152,7 @@
         {/if}
       </div>
 
-      <div class="dec-list" data-testid="decisions-list">
+      <div class="dec-list" data-testid="decisions-list" bind:this={listEl}>
         {#if !s.loaded}
           <div class="dec-empty">
             <div class="dec-empty-text">{t('Loading decisions …')}</div>
@@ -224,7 +235,7 @@
           <div class="dec-empty-text">{t('Choose a question from the list or press N to create a new one.')}</div>
         </div>
       {:else}
-        <div class="dec-detail-scroll">
+        <div class="dec-detail-scroll" bind:this={detailEl}>
           <div class="dec-detail-inner">
             <div class="dec-head-meta">
               <span class={['dec-status-badge', d.status]} data-testid="decision-status">

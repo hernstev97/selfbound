@@ -29,9 +29,12 @@ export function cellOf(e: MouseEvent): HTMLElement | null {
  */
 export const backCloses = (close: () => void) => () => app.nav.hold(() => close());
 
-/** Attachment: focus the element when it appears. */
+/** Attachment: focus the element when it appears (placing the caret at the end if text was buffered). */
 export function autofocus(node: HTMLElement) {
-  queueMicrotask(() => node.focus({ preventScroll: true }));
+  queueMicrotask(() => {
+    node.focus({ preventScroll: true });
+    if (node instanceof HTMLInputElement && node.value) node.setSelectionRange(node.value.length, node.value.length);
+  });
 }
 
 /**

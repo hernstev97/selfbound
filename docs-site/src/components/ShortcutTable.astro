@@ -6,13 +6,16 @@ import { ACTIONS, SECTION_LABEL, type ActionSection } from '@selfbound/core/app/
 import '@selfbound/core/app/sprints';
 // Same for the roadmap page (SELF-113).
 import '@selfbound/core/app/roadmap';
+// Same for Decisions and Testing (SELF-117).
+import '@selfbound/core/app/decisions';
+import '@selfbound/core/app/testing';
 import Kbd from './Kbd.astro';
 
 interface Props {
   /** Only these sections, in this order; default: all with shortcuts */
   sections?: ActionSection[];
 }
-const ORDER: ActionSection[] = ['General', 'Navigation', 'Issue', 'Selection', 'View', 'Triage', 'Inbox', 'Wiki', 'Sprint'];
+const ORDER: ActionSection[] = ['General', 'Navigation', 'Issue', 'Selection', 'View', 'Triage', 'Inbox', 'Wiki', 'Roadmap', 'Decisions', 'Testing', 'Sprint'];
 const sections = Astro.props.sections ?? ORDER;
 const groups = sections
   .map((section) => ({

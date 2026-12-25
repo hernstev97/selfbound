@@ -11,7 +11,7 @@ import type { IssuePatch, NewIssue, PatchField, RevertItem } from '../lib/valida
 import { assertTransition, ensureTeamStates, resolveState, stateFields, workflowOf } from '../lib/workflow';
 import { PATCH_FIELDS } from '../lib/validators';
 import { priorityLimitsOf, todayOf } from './instance';
-import { assertRoom, holds, openWithPriority } from './priorityLimits';
+import { assertRoom, holds, openWithPriority, PriorityLimitTracker } from './priorityLimits';
 import { isLimited, limitFor, overLimit } from '../shared/priorityLimits';
 import {
   bucketOf,
@@ -22,6 +22,7 @@ import {
   type Status,
 } from '../shared/constants';
 import type { ModelChoice } from '../shared/models';
+import { GITHUB_ISSUE } from '../lib/githubIssues';
 import { defaultState, statusOfState } from '../shared/workflow';
 import { insertBody, writeBody } from './bodies';
 import { syncFileRefs } from './files';
@@ -45,6 +46,7 @@ import {
   checkTitle,
   getIssue,
   getTeam,
+  ValidationCache,
 } from './validate';
 
 export const TRASH_DAYS = 30;
@@ -83,10 +85,12 @@ export function statusTimestamps(issue: Pick<Doc<'issues'>, 'startedAt'> | null,
 export async function budgetWarnings(
   ctx: QueryCtx,
   pairs: Iterable<{ teamId: Id<'teams'>; priority: Priority }>,
+  tracker?: PriorityLimitTracker,
+  cache?: ValidationCache,
 ): Promise<BudgetWarning[]> {
   const seen = new Set<string>();
   const warnings: BudgetWarning[] = [];
-  const limits = await priorityLimitsOf(ctx);
+  const limits = tracker ? await tracker.limits() : await priorityLimitsOf(ctx);
   for (const { teamId, priority } of pairs) {
     if (!isLimited(priority)) continue;
     const limit = limitFor(limits, priority);
@@ -94,9 +98,9 @@ export async function budgetWarnings(
     const key = `${teamId}:${priority}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const open = (await openWithPriority(ctx, teamId, priority)).length;
+    const open = tracker ? await tracker.openCount(teamId, priority) : (await openWithPriority(ctx, teamId, priority)).length;
     if (overLimit(limit, open)) {
-      const team = await ctx.db.get('teams', teamId);
+      const team = cache ? await cache.team(ctx, teamId) : await ctx.db.get('teams', teamId);
       warnings.push({
         code: 'budget_warning',
         teamId,
@@ -147,10 +151,12 @@ export async function createIssuesCore(ctx: MutationCtx, actor: Actor, args: Cre
   const now = Date.now();
 
   // Check everything first, then write.
+  const cache = new ValidationCache();
+  const tracker = new PriorityLimitTracker(ctx);
   const teams = new Map<Id<'teams'>, Doc<'teams'>>();
   const prepared = [];
   for (const item of items) {
-    const team = teams.get(item.teamId) ?? (await getTeam(ctx, item.teamId));
+    const team = teams.get(item.teamId) ?? (await getTeam(ctx, item.teamId, cache));
     assertIssuesAllowed(team);
     teams.set(team._id, team);
     const states = await ensureTeamStates(ctx, team._id, now);
@@ -173,12 +179,12 @@ export async function createIssuesCore(ctx: MutationCtx, actor: Actor, args: Cre
       // An issue created as done, canceled or duplicate carries no priority.
       priority: CLOSED_STATUSES.includes(statusOfState(state)) ? 0 : (item.priority ?? 0),
       requestedPriority: item.priority ?? 0,
-      labelIds: await checkLabels(ctx, team._id, item.labelIds ?? []),
-      projectId: item.projectId ? (await checkProject(ctx, team._id, item.projectId))._id : undefined,
+      labelIds: await checkLabels(ctx, team._id, item.labelIds ?? [], new Set(), cache),
+      projectId: item.projectId ? (await checkProject(ctx, team._id, item.projectId, cache))._id : undefined,
       estimate: item.estimate === undefined ? undefined : checkEstimate(item.estimate),
       dueDate: item.dueDate === undefined ? undefined : checkDay(item.dueDate, 'The due date'),
       parentId: item.parentId ? (await checkParent(ctx, null, item.parentId))._id : undefined,
-      model: item.model ? await checkModel(ctx, item.model) : undefined,
+      model: item.model ? await checkModel(ctx, item.model, {}, cache) : undefined,
       public: item.public === true,
     });
   }
@@ -192,7 +198,9 @@ export async function createIssuesCore(ctx: MutationCtx, actor: Actor, args: Cre
     entry.count++;
     adding.set(key, entry);
   }
-  for (const { teamId, priority, count } of adding.values()) await assertRoom(ctx, teamId, priority, count);
+  for (const { teamId, priority, count } of adding.values()) {
+    await tracker.assertRoom(teamId, priority, count, teams.get(teamId)?.key);
+  }
 
   const firstSeq = await takeCounter(ctx, SEQ, items.length);
   const ranks = await ranksAtEnd(ctx, items.length);
@@ -245,6 +253,7 @@ export async function createIssuesCore(ctx: MutationCtx, actor: Actor, args: Cre
       field: 'created',
       to: { identifier, title: p.title, status: p.status, stateId: p.state._id, ...(p.sprint ? { sprintId: p.sprint._id } : {}) },
     });
+    await tracker.recordCreated(p.team._id, p.priority, id, number, now);
     announced.push({ id, identifier, title: p.title });
     created.push({
       id,
@@ -256,28 +265,37 @@ export async function createIssuesCore(ctx: MutationCtx, actor: Actor, args: Cre
   const warnings = await budgetWarnings(
     ctx,
     prepared.map((p) => ({ teamId: p.team._id, priority: p.priority })),
+    tracker,
+    cache,
   );
   return { issues: created, warnings };
 }
 
 // ---------------------------------------------------------------- Update
 
-/**
- * Applies a patch to an issue. A field is only written if its value changes
- * (value equality, label lists as sets). `expect` turns it into a compare-and-set:
- * if the stored value is no longer the expected one → `conflict`.
- * sprintId is handed on to ops/sprints.ts.
- */
-export async function applyPatch(
+interface PatchBatch {
+  cache: ValidationCache;
+  tracker: PriorityLimitTracker;
+}
+
+interface PreparedPatch {
+  issue: Doc<'issues'>;
+  changes: Partial<Doc<'issues'>>;
+  rows: { field: string; from: unknown; to: unknown }[];
+  after: { priority: Priority; status: Status; deletedAt: number | undefined };
+  raisingPriority: Priority | null;
+}
+
+async function preparePatch(
   ctx: MutationCtx,
   actor: Actor,
   issueId: Id<'issues'>,
   patch: IssuePatch,
   expect: IssuePatch | undefined,
   now: number,
-  requestId?: string,
   opts: { undo?: boolean; force?: boolean } = {},
-): Promise<boolean> {
+  cache?: ValidationCache,
+): Promise<PreparedPatch> {
   const issue = await getIssue(ctx, issueId);
   if (expect) {
     for (const field of Object.keys(expect) as PatchField[]) {
@@ -287,7 +305,7 @@ export async function applyPatch(
       // `public` is stored only as true: false and missing are the same value.
       const same = field === 'public' ? (issue.public === true) === (expected === true) : sameValue(issue[field], expected, field === 'labelIds');
       if (!same) {
-        const team = await ctx.db.get('teams', issue.teamId);
+        const team = cache ? await cache.team(ctx, issue.teamId) : await ctx.db.get('teams', issue.teamId);
         const identifier = identifierOf(team?.key ?? '?', issue.number);
         fail('conflict', `${identifier} was changed in the meantime (${field}). Reload and try again.`, {
           issueId,
@@ -317,7 +335,7 @@ export async function applyPatch(
     // is in a status of that kind (including a custom one like "Testing"), it stays there.
     const keep = patch.stateId === undefined && issue.stateId !== undefined && issue.status === patch.status;
     if (!keep) {
-      const team = await getTeam(ctx, issue.teamId);
+      const team = await getTeam(ctx, issue.teamId, cache);
       const states = await ensureTeamStates(ctx, team._id, now);
       const target = resolveState(states, team, { stateId: patch.stateId, status: patch.status });
       // Fixed order; undo and moving issues off an archived status are exempt.
@@ -338,10 +356,10 @@ export async function applyPatch(
     // stay; on undo, so may those the last label change removed.
     const keep = new Set<Id<'labels'>>(issue.labelIds);
     if (opts.undo) for (const id of await lastRemovedLabels(ctx, issue._id)) keep.add(id);
-    set('labelIds', await checkLabels(ctx, issue.teamId, patch.labelIds, keep));
+    set('labelIds', await checkLabels(ctx, issue.teamId, patch.labelIds, keep, cache));
   }
   if (patch.projectId !== undefined) {
-    set('projectId', patch.projectId === null ? undefined : (await checkProject(ctx, issue.teamId, patch.projectId))._id);
+    set('projectId', patch.projectId === null ? undefined : (await checkProject(ctx, issue.teamId, patch.projectId, cache))._id);
   }
   if (patch.estimate !== undefined) set('estimate', patch.estimate === null ? undefined : checkEstimate(patch.estimate));
   if (patch.dueDate !== undefined) set('dueDate', patch.dueDate === null ? undefined : checkDay(patch.dueDate, 'The due date'));
@@ -354,7 +372,8 @@ export async function applyPatch(
       const until = checkDay(patch.snoozedUntil, 'The snooze date');
       // Undo may bring back a day that has passed; the morning job then returns the issue.
       if (!opts.undo) {
-        if (until <= (await todayOf(ctx, now))) invalid('Snooze until a day after today.');
+        const today = cache ? (cache.today ??= await todayOf(ctx, now)) : await todayOf(ctx, now);
+        if (until <= today) invalid('Snooze until a day after today.');
         if (CLOSED_STATUSES.includes(changes.status ?? issue.status)) invalid('Only open issues can be snoozed.');
       }
       set('snoozedUntil', until);
@@ -365,25 +384,80 @@ export async function applyPatch(
   }
   if (patch.model !== undefined) {
     const undo = opts.undo ? await lastReplacedModel(ctx, issue._id) : null;
-    set('model', patch.model === null ? undefined : await checkModel(ctx, patch.model, { keep: issue.model, undo }));
+    set('model', patch.model === null ? undefined : await checkModel(ctx, patch.model, { keep: issue.model, undo }, cache));
   }
   // Stored only as true: "not public" is the missing field.
   if (patch.public !== undefined) set('public', patch.public ? true : undefined);
 
   if (changes.status !== undefined) Object.assign(changes, statusTimestamps(issue, changes.status, now));
-  // A raise (the issue newly counts toward urgent/high in its team) must fit a hard limit.
   const after = { priority: changes.priority ?? issue.priority, status: changes.status ?? issue.status, deletedAt: issue.deletedAt };
-  if (holds(after, after.priority) && !holds(issue, after.priority)) await assertRoom(ctx, issue.teamId, after.priority);
+  const raisingPriority = holds(after, after.priority) && !holds(issue, after.priority) ? after.priority : null;
+  return { issue, changes, rows, after, raisingPriority };
+}
+
+async function commitPatch(
+  ctx: MutationCtx,
+  actor: Actor,
+  prepared: PreparedPatch,
+  patch: IssuePatch,
+  now: number,
+  requestId?: string,
+): Promise<boolean> {
   let changed = false;
-  if (rows.length > 0) {
-    await ctx.db.patch('issues', issue._id, { ...changes, updatedAt: now });
-    for (const row of rows) await record(ctx, actor, now, requestId, { issueId: issue._id, ...row });
+  if (prepared.rows.length > 0) {
+    await ctx.db.patch('issues', prepared.issue._id, { ...prepared.changes, updatedAt: now });
+    for (const row of prepared.rows) await record(ctx, actor, now, requestId, { issueId: prepared.issue._id, ...row });
     changed = true;
   }
   if (patch.sprintId !== undefined) {
-    changed = (await setIssueSprint(ctx, actor, issue._id, patch.sprintId, now, requestId)) || changed;
+    changed = (await setIssueSprint(ctx, actor, prepared.issue._id, patch.sprintId, now, requestId)) || changed;
   }
   return changed;
+}
+
+async function applyPatchWithBatch(
+  ctx: MutationCtx,
+  actor: Actor,
+  issueId: Id<'issues'>,
+  patch: IssuePatch,
+  expect: IssuePatch | undefined,
+  now: number,
+  requestId?: string,
+  opts: { undo?: boolean; force?: boolean } = {},
+  batch?: PatchBatch,
+): Promise<boolean> {
+  const prepared = await preparePatch(ctx, actor, issueId, patch, expect, now, opts, batch?.cache);
+  // A raise (the issue newly counts toward urgent/high in its team) must fit a hard limit.
+  if (prepared.raisingPriority !== null) {
+    if (batch) {
+      const team = await batch.cache.team(ctx, prepared.issue.teamId);
+      await batch.tracker.assertRoom(prepared.issue.teamId, prepared.raisingPriority, 1, team?.key);
+    } else {
+      await assertRoom(ctx, prepared.issue.teamId, prepared.raisingPriority);
+    }
+  }
+  const changed = await commitPatch(ctx, actor, prepared, patch, now, requestId);
+  if (batch && prepared.rows.length > 0) await batch.tracker.recordUpdate(prepared.issue, prepared.after, now);
+  return changed;
+}
+
+/**
+ * Applies a patch to an issue. A field is only written if its value changes
+ * (value equality, label lists as sets). `expect` turns it into a compare-and-set:
+ * if the stored value is no longer the expected one → `conflict`.
+ * sprintId is handed on to ops/sprints.ts.
+ */
+export async function applyPatch(
+  ctx: MutationCtx,
+  actor: Actor,
+  issueId: Id<'issues'>,
+  patch: IssuePatch,
+  expect: IssuePatch | undefined,
+  now: number,
+  requestId?: string,
+  opts: { undo?: boolean; force?: boolean } = {},
+): Promise<boolean> {
+  return await applyPatchWithBatch(ctx, actor, issueId, patch, expect, now, requestId, opts);
 }
 
 /** Labels the issue had before its last label change (for undo). */
@@ -430,16 +504,37 @@ export async function updateIssuesCore(ctx: MutationCtx, actor: Actor, args: Upd
   if (new Set(args.ids).size !== args.ids.length) invalid('An issue appears more than once in the list.');
   if (args.expect && args.expect.length !== args.ids.length) invalid('expect needs exactly one entry per issue.');
   const now = Date.now();
+  const batch: PatchBatch = { cache: new ValidationCache(), tracker: new PriorityLimitTracker(ctx) };
+
+  // Validate all issues first (sharing master-data caches), then check hard priority limits once
+  // per (teamId, priority) before writing anything.
+  const prepared: PreparedPatch[] = [];
+  for (let i = 0; i < args.ids.length; i++) {
+    prepared.push(await preparePatch(ctx, actor, args.ids[i], args.patch, args.expect?.[i], now, {}, batch.cache));
+  }
+  const adding = new Map<string, { teamId: Id<'teams'>; priority: Priority; count: number }>();
+  for (const p of prepared) {
+    if (p.raisingPriority === null || !isLimited(p.raisingPriority)) continue;
+    const key = `${p.issue.teamId}:${p.raisingPriority}`;
+    const entry = adding.get(key) ?? { teamId: p.issue.teamId, priority: p.raisingPriority, count: 0 };
+    entry.count++;
+    adding.set(key, entry);
+  }
+  for (const { teamId, priority, count } of adding.values()) {
+    const team = await batch.cache.team(ctx, teamId);
+    await batch.tracker.assertRoom(teamId, priority, count, team?.key);
+  }
+
   let changed = 0;
   const touched: { teamId: Id<'teams'>; priority: Priority }[] = [];
-  for (let i = 0; i < args.ids.length; i++) {
-    if (await applyPatch(ctx, actor, args.ids[i], args.patch, args.expect?.[i], now, args.requestId)) changed++;
+  for (const p of prepared) {
+    if (await commitPatch(ctx, actor, p, args.patch, now, args.requestId)) changed++;
+    if (p.rows.length > 0) await batch.tracker.recordUpdate(p.issue, p.after, now);
     if (args.patch.priority === 1 || args.patch.priority === 2) {
-      const issue = await ctx.db.get('issues', args.ids[i]);
-      if (issue) touched.push({ teamId: issue.teamId, priority: args.patch.priority });
+      touched.push({ teamId: p.issue.teamId, priority: args.patch.priority });
     }
   }
-  return { updatedAt: now, changed, warnings: await budgetWarnings(ctx, touched) };
+  return { updatedAt: now, changed, warnings: await budgetWarnings(ctx, touched, batch.tracker, batch.cache) };
 }
 
 /** Undo: each issue gets its old value back, but only if it still holds the value that was set. */
@@ -449,9 +544,10 @@ export async function revertIssues(ctx: MutationCtx, actor: Actor, args: { items
       invalid(`Between 1 and ${LIMITS.bulkUpdateMax} issues per change.`);
     }
     const now = Date.now();
+    const batch: PatchBatch = { cache: new ValidationCache(), tracker: new PriorityLimitTracker(ctx) };
     let changed = 0;
     for (const item of args.items) {
-      if (await applyPatch(ctx, actor, item.id, item.patch, item.expect, now, args.requestId, { undo: true })) changed++;
+      if (await applyPatchWithBatch(ctx, actor, item.id, item.patch, item.expect, now, args.requestId, { undo: true }, batch)) changed++;
     }
     return { updatedAt: now, changed };
   });
@@ -540,23 +636,33 @@ export async function restoreIssues(ctx: MutationCtx, actor: Actor, args: { ids:
   return await idempotent(ctx, actor, args.requestId, 'issues.restore', { ...args }, async () => {
     if (args.ids.length === 0 || args.ids.length > LIMITS.bulkUpdateMax) invalid(`Between 1 and ${LIMITS.bulkUpdateMax} issues per call.`);
     const now = Date.now();
-    let restored = 0;
+    const toRestore: Doc<'issues'>[] = [];
+    const adding = new Map<string, { teamId: Id<'teams'>; priority: Priority; count: number }>();
     for (const id of new Set(args.ids)) {
       const issue = await getIssue(ctx, id, { allowDeleted: true });
       if (issue.deletedAt === undefined) continue;
-      if (holds({ ...issue, deletedAt: undefined }, issue.priority)) await assertRoom(ctx, issue.teamId, issue.priority);
+      toRestore.push(issue);
+      if (isLimited(issue.priority) && holds({ ...issue, deletedAt: undefined }, issue.priority)) {
+        const key = `${issue.teamId}:${issue.priority}`;
+        const entry = adding.get(key) ?? { teamId: issue.teamId, priority: issue.priority, count: 0 };
+        entry.count++;
+        adding.set(key, entry);
+      }
+    }
+    const tracker = new PriorityLimitTracker(ctx);
+    for (const { teamId, priority, count } of adding.values()) await tracker.assertRoom(teamId, priority, count);
+    for (const issue of toRestore) {
       await ctx.db.patch('issues', issue._id, { deletedAt: undefined, updatedAt: now });
       await record(ctx, actor, now, args.requestId, { issueId: issue._id, field: 'restored', from: issue.deletedAt });
-      restored++;
     }
-    return { restored };
+    return { restored: toRestore.length };
   });
 }
 
 /**
  * Deletes an issue for good, with everything attached to it.
- * Exceptions: entries of closed sprints stay (frozen, with `points`), and a Linear
- * link is only marked `purgedAt`, so a later import does not create the issue again.
+ * Exceptions: entries of closed sprints stay (frozen, with `points`), and an import link
+ * (Linear or GitHub) is only marked `purgedAt`, so a later import does not create the issue again.
  */
 export async function purgeIssue(ctx: MutationCtx, issue: Doc<'issues'>, now: number) {
   const id = issue._id;
@@ -600,7 +706,7 @@ export async function purgeIssue(ctx: MutationCtx, issue: Doc<'issues'>, now: nu
     .query('linearLinks')
     .withIndex('by_local', (q) => q.eq('localId', id))
     .collect();
-  for (const link of links) if (link.kind === 'issue') await ctx.db.patch('linearLinks', link._id, { purgedAt: now });
+  for (const link of links) if (link.kind === 'issue' || link.kind === GITHUB_ISSUE) await ctx.db.patch('linearLinks', link._id, { purgedAt: now });
   for (const index of ['by_from', 'by_to'] as const) {
     const rows = await ctx.db
       .query('relations')

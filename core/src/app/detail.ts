@@ -156,10 +156,20 @@ export class DetailController {
   #target: IssueId | null = null;
   #unwatch: (() => void) | null = null;
   #prefetchTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Older comments loaded on demand, per issue */
+  /** Older comments loaded on demand, per issue (LRU capped like detail subscriptions) */
   #older = new Map<IssueId, { comments: DetailDoc['comments']; hasMore: boolean; loading: boolean }>();
 
   constructor(private app: App) {}
+
+  dispose() {
+    if (this.#prefetchTimer) clearTimeout(this.#prefetchTimer);
+    this.#prefetchTimer = null;
+    if (this.#readTimer) clearTimeout(this.#readTimer);
+    this.#readTimer = null;
+    this.#unwatch?.();
+    this.#unwatch = null;
+    this.#older.clear();
+  }
 
   /** Load description editing (`bodyEdit.ts`, own chunk). Called when IssuePage loads. */
   loadBodyEdit(): Promise<BodyEditSession> {
@@ -471,7 +481,13 @@ export class DetailController {
     const oldest = older.comments[0] ?? doc.comments.find((c) => !c.pending);
     if (!oldest || older.loading) return;
     older.loading = true;
+    this.#older.delete(id);
     this.#older.set(id, older);
+    while (this.#older.size > 16) {
+      const oldestKey = this.#older.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.#older.delete(oldestKey);
+    }
     this.refresh();
     try {
       const page = await this.app.store.client.query(api.comments.page, { issueId: id, before: oldest._id as never });

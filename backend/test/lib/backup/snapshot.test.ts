@@ -85,6 +85,20 @@ describe('Reading ZIP', () => {
   test('not a ZIP file', () => {
     expect(() => readZip(Buffer.from('not a zip'.repeat(10)))).toThrow(/Not a ZIP file/);
   });
+
+  test('rejects oversized deflate ZIP bomb before OOM', () => {
+    const bomb = makeZip({ 'bomb.txt': Buffer.alloc(1024 * 1024) }, true);
+    // Entry exceeding maxEntryBytes is rejected via declared size.
+    expect(() => readZip(bomb, { maxEntryBytes: 64 * 1024 })).toThrow(/size limit/);
+    // Spoofing declared uncompressed size smaller than actual deflate output is caught by maxOutputLength.
+    const spoofed = Buffer.from(bomb);
+    const cdOffset = spoofed.readUInt32LE(spoofed.length - 6);
+    spoofed.writeUInt32LE(16, cdOffset + 24);
+    expect(() => readZip(spoofed)).toThrow(/size limit/);
+    // Cumulative total size across multiple entries is also bounded.
+    const multi = makeZip({ 'a.txt': Buffer.alloc(40 * 1024), 'b.txt': Buffer.alloc(40 * 1024) }, true);
+    expect(() => readZip(multi, { maxEntryBytes: 64 * 1024, maxTotalBytes: 64 * 1024 })).toThrow(/total size limit/);
+  });
 });
 
 describe('Summary and comparison', () => {

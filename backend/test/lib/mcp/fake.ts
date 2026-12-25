@@ -57,7 +57,7 @@ export async function startServer(deps: McpDeps): Promise<{ url: string; server:
     const body = Buffer.concat(chunks).toString('utf8');
     const request: McpHttpRequest = { method: req.method ?? 'GET', headers: req.headers, body };
     const response =
-      bearerToken(request.headers) === KEY ? await handleMcpHttp(request, deps) : unauthorizedResponse(undefined, body);
+      bearerToken(request.headers) === KEY ? await handleMcpHttp(request, deps) : unauthorizedResponse();
     res.writeHead(response.status, response.headers);
     res.end(response.body ?? undefined);
   });

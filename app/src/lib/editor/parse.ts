@@ -4,7 +4,7 @@
 import { Lexer, type Token, type Tokens } from 'marked';
 import { Fragment, type Mark, type Node } from 'prosemirror-model';
 import { calloutOf } from '../blocks/callout.ts';
-import { schema } from './schema.ts';
+import { safeAlign, safeLinkHref, schema } from './schema.ts';
 
 export interface SourceBlock {
   node: Node;
@@ -151,7 +151,7 @@ function withoutCheckbox(tokens: Token[]): Token[] {
 
 function table(token: Tokens.Table): Node {
   const n = schema.nodes;
-  const cell = (type: typeof n.table_cell, c: Tokens.TableCell, i: number) => type.createChecked({ align: token.align[i] ?? null }, inline(c.tokens));
+  const cell = (type: typeof n.table_cell, c: Tokens.TableCell, i: number) => type.createChecked({ align: safeAlign(token.align[i]) }, inline(c.tokens));
   const header = n.table_row.createChecked(null, token.header.map((c, i) => cell(n.table_header, c, i)));
   const rows = token.rows.map((row) => n.table_row.createChecked(null, row.map((c, i) => cell(n.table_cell, c, i))));
   return n.table.createChecked(null, [header, ...rows]);
@@ -188,8 +188,13 @@ function inline(tokens: Token[] | undefined, marks: readonly Mark[] = []): Node[
         break;
       case 'link': {
         const t = token as Tokens.Link;
+        const href = safeLinkHref(t.href);
+        if (!href) {
+          out.push(...inline(t.tokens, marks));
+          break;
+        }
         const auto = t.raw.startsWith('<') ? 'angle' : t.raw.startsWith('[') ? null : 'bare';
-        out.push(...inline(t.tokens, m.link.create({ href: t.href, title: t.title ?? null, auto }).addToSet(marks)));
+        out.push(...inline(t.tokens, m.link.create({ href, title: t.title ?? null, auto }).addToSet(marks)));
         break;
       }
       case 'image': {
