@@ -9,9 +9,9 @@
     "bench": "node tools/bench.mjs"
   },
   "dependencies": {
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.1",
     "@selfbound/backend": "workspace:*",
-    "convex": "1.51.1"
+    "convex": "1.52.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
