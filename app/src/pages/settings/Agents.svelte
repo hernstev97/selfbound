@@ -15,7 +15,7 @@
   import Dialog from './Dialog.svelte';
   import { CONVEX_URL, SITE_URL_ENV, admin } from './admin.ts';
 
-  const status = useQuery(api.ops.status, {});
+  const status = useQuery(api.ops.agents, {});
   const agents = $derived([...(status.current?.agents ?? [])].sort((a, b) => Number(a.revokedAt !== null) - Number(b.revokedAt !== null) || b.createdAt - a.createdAt));
   const site = $derived(status.current?.siteUrl ?? siteUrl(CONVEX_URL, SITE_URL_ENV));
   const connectors = $derived(status.current?.connectors);

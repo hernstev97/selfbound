@@ -3,9 +3,10 @@ import type { MutationCtx, QueryCtx } from '../_generated/server';
 import type { Actor } from '../lib/actor';
 import { dayInZone, DEFAULT_TIME_ZONE } from '../lib/dates';
 import { fail, notFound } from '../lib/errors';
+import { oauthBase, oauthConfig } from '../lib/oauth/core';
 import { isOwnerKind } from '../shared/constants';
 import { timeZoneOf } from './instance';
-import { revokeConnector } from './oauth';
+import { armedUntil, revokeConnector } from './oauth';
 import { checkName } from './validate';
 
 // Agents: one key per agent, stored only as a SHA-256 hash. Connectors (claude.ai, ChatGPT)
@@ -97,9 +98,29 @@ async function windowRow(ctx: QueryCtx, agentId: Id<'agents'>, window: string) {
     .unique();
 }
 
-/** An agent's calls today (for the ops page). */
-export async function callsToday(ctx: QueryCtx, agentId: Id<'agents'>, now: number) {
-  return (await windowRow(ctx, agentId, dayWindow(now, await timeZoneOf(ctx))))?.count ?? 0;
+/** An agent's calls today (for the ops page). Pass `timeZone` when counting many agents to avoid repeating the lookup. */
+export async function callsToday(ctx: QueryCtx, agentId: Id<'agents'>, now: number, timeZone?: string) {
+  return (await windowRow(ctx, agentId, dayWindow(now, timeZone ?? (await timeZoneOf(ctx)))))?.count ?? 0;
+}
+
+/** Agents with today's calls and connector status (reads timeZone once instead of per agent). */
+export async function agentsOverview(ctx: QueryCtx, now: number) {
+  const [rows, zone, connectorsArmedUntil] = await Promise.all([
+    ctx.db.query('agents').order('desc').take(200),
+    timeZoneOf(ctx),
+    armedUntil(ctx),
+  ]);
+  const cfg = oauthConfig();
+  return {
+    agents: await Promise.all(
+      rows.map(async (agent) => ({ ...publicAgent(agent), callsToday: await callsToday(ctx, agent._id, now, zone) })),
+    ),
+    // Public HTTP base URL (SELFBOUND_PUBLIC_SITE_URL if set, else CONVEX_SITE_URL).
+    siteUrl: oauthBase(),
+    // Connectors (claude.ai, ChatGPT): enabled, URL to enter in the app, armed until.
+    connectors: { enabled: cfg !== null, url: cfg?.resource ?? null },
+    connectorsArmedUntil,
+  };
 }
 
 /**

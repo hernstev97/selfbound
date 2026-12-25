@@ -1,55 +1,75 @@
+import type { QueryCtx } from './_generated/server';
 import { ownerQuery } from './lib/auth';
-import { testSwitchesEnabled, rejectWritesActive } from './lib/testSwitches';
-import { callsToday, publicAgent } from './ops/agents';
+import { rejectWritesActive, testSwitchesEnabled } from './lib/testSwitches';
+import { agentsOverview } from './ops/agents';
 import { storageUsage } from './ops/files';
 import { readOpsStatus } from './ops/maintenance';
-import { oauthBase, oauthConfig } from './lib/oauth/core';
-import { armedUntil } from './ops/oauth';
 
-// Ops page (Settings → Ops). (The shared operations live in ops/*.ts and export no Convex
+// Ops and Agents settings pages. (The shared operations live in ops/*.ts and export no Convex
 // functions.)
+
+async function opsSummary(ctx: QueryCtx, now: number) {
+  const [lastRun, lastDelivery, backup, sprintAudit, seed, rejectWrites, agentInfo] = await Promise.all([
+    ctx.db.query('importRuns').order('desc').first(),
+    ctx.db.query('githubDeliveries').withIndex('by_received').order('desc').first(),
+    readOpsStatus(ctx, 'backup'),
+    readOpsStatus(ctx, 'auditSprints'),
+    readOpsStatus(ctx, 'seed'),
+    rejectWritesActive(ctx),
+    agentsOverview(ctx, now),
+  ]);
+  return {
+    backup,
+    lastImport: lastRun
+      ? {
+          run: lastRun.run,
+          status: lastRun.status,
+          phase: lastRun.phase ?? null, // current step (scan, team … link, cleanup) or done
+          startedAt: lastRun.startedAt,
+          finishedAt: lastRun.finishedAt ?? null,
+          counts: lastRun.counts,
+          deviations: lastRun.deviations.length,
+          error: lastRun.error ?? null,
+        }
+      : null,
+    ...agentInfo,
+    // Last accepted GitHub delivery (event and time only), null = none yet.
+    github: lastDelivery ? { event: lastDelivery.event, receivedAt: lastDelivery.receivedAt } : null,
+    sprintAudit,
+    seed,
+    testSwitches: testSwitchesEnabled(),
+    rejectWrites,
+  };
+}
+
+/** Agents with today's calls and connector status (Settings → Agents, without the storage scan). */
+export const agents = ownerQuery({
+  args: {},
+  handler: async (ctx) => await agentsOverview(ctx, Date.now()),
+});
+
+/** File storage usage (Settings → Ops, isolated from rateWindows / githubDeliveries writes). */
+export const storage = ownerQuery({
+  args: {},
+  handler: async (ctx) => await storageUsage(ctx),
+});
+
+/** Ops state without file storage (Settings → Ops, paired with `ops.storage`). */
+export const summary = ownerQuery({
+  args: {},
+  handler: async (ctx) => await opsSummary(ctx, Date.now()),
+});
 
 /** Last backup, last import, agents with today's calls, result of the nightly sprint audit, file storage. */
 export const status = ownerQuery({
   args: {},
   handler: async (ctx) => {
     const now = Date.now();
-    const lastRun = await ctx.db.query('importRuns').order('desc').first();
-    const agents = await ctx.db.query('agents').order('desc').take(200);
-    const lastDelivery = await ctx.db.query('githubDeliveries').withIndex('by_received').order('desc').first();
+    const [base, fileStorage] = await Promise.all([opsSummary(ctx, now), storageUsage(ctx)]);
     return {
-      backup: await readOpsStatus(ctx, 'backup'),
-      lastImport: lastRun
-        ? {
-            run: lastRun.run,
-            status: lastRun.status,
-            phase: lastRun.phase ?? null, // current step (scan, team … link, cleanup) or done
-            startedAt: lastRun.startedAt,
-            finishedAt: lastRun.finishedAt ?? null,
-            counts: lastRun.counts,
-            deviations: lastRun.deviations.length,
-            error: lastRun.error ?? null,
-          }
-        : null,
-      agents: await Promise.all(
-        agents.map(async (agent) => ({ ...publicAgent(agent), callsToday: await callsToday(ctx, agent._id, now) })),
-      ),
-      // Last accepted GitHub delivery (event and time only), null = none yet.
-      github: lastDelivery ? { event: lastDelivery.event, receivedAt: lastDelivery.receivedAt } : null,
-      sprintAudit: await readOpsStatus(ctx, 'auditSprints'),
-      seed: await readOpsStatus(ctx, 'seed'),
+      ...base,
       // File storage (images, logos): 1 GB on the free plan.
-      storage: await storageUsage(ctx),
-      // Public HTTP base URL (SELFBOUND_PUBLIC_SITE_URL if set, else CONVEX_SITE_URL).
-      siteUrl: oauthBase(),
-      // Connectors (claude.ai, ChatGPT): enabled, URL to enter in the app, armed until.
-      connectors: (() => {
-        const cfg = oauthConfig();
-        return { enabled: cfg !== null, url: cfg?.resource ?? null };
-      })(),
-      connectorsArmedUntil: await armedUntil(ctx),
-      testSwitches: testSwitchesEnabled(),
-      rejectWrites: await rejectWritesActive(ctx),
+      storage: fileStorage,
     };
   },
 });

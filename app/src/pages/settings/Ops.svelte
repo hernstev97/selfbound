@@ -1,14 +1,16 @@
 <script lang="ts">
-  // Ops: a readable summary of ops.status and health.status. The traffic light is only a small
-  // dot; the text carries the message.
+  // Ops: a readable summary of ops.summary, ops.storage and health.status. The traffic light is
+  // only a small dot; the text carries the message.
   import { ICON, fullDate, relativeTime } from '@selfbound/core';
   import { intlLocale, t, tn } from '@selfbound/core/i18n';
   import { api } from '@selfbound/backend/api';
   import { useQuery } from '../../lib/live.svelte.ts';
 
-  const status = useQuery(api.ops.status, {});
+  const status = useQuery(api.ops.summary, {});
+  const storageQuery = useQuery(api.ops.storage, {});
   const health = useQuery(api.health.status, {});
   const s = $derived(status.current);
+  const st = $derived(storageQuery.current);
   const h = $derived(health.current);
 
   const DAY = 86_400_000;
@@ -55,7 +57,6 @@
   const STORAGE_LIMIT = 1024 ** 3;
   const mb = (bytes: number) => `${num(bytes / 1_048_576, bytes < 10 * 1_048_576 ? 1 : 0)} MB`;
   const storage = $derived.by(() => {
-    const st = s?.storage;
     if (!st) return { tone: 'none' as Tone, title: t('Storage unknown'), text: '', share: 0 };
     const share = st.bytes / STORAGE_LIMIT;
     const pct = share > 0 && share < 0.001 ? t('under {n}', { n: num(0.1, 1) }) : num(share * 100, share < 0.1 ? 1 : 0);
@@ -79,7 +80,7 @@
 <h1 class="page-title">{t('Ops')}</h1>
 <p class="page-lead">{t('Is everything running? This page reads the state directly from the backend.')}</p>
 
-{#if !s || !h}
+{#if !s || !h || !st}
   <div class="card-list"><div class="card-row muted">{t('Loading …')}</div></div>
 {:else}
   <div class="ops-grid" data-testid="ops-page">
