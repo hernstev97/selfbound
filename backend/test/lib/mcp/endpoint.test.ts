@@ -120,14 +120,29 @@ describe('MCP endpoint', () => {
     const raw = (headers: Record<string, string> = {}) =>
       post({ jsonrpc: '2.0', id: 7, method: 'ping' }, { 'mcp-protocol-version': '2025-11-25', ...headers });
 
-    test('without bearer or with a foreign token: 401 with WWW-Authenticate, no lookup', async () => {
+    test('without bearer or with a foreign token: 401 with WWW-Authenticate, no lookup and no body read', async () => {
       const { b, log } = backend({ challenge });
-      const none = await mcpEndpoint(raw(), b, 't');
+      let bodyRead = false;
+      const lazy = (headers: Record<string, string> = {}) => ({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'mcp-protocol-version': '2025-11-25', ...headers },
+        body: async () => {
+          bodyRead = true;
+          return JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'ping' });
+        },
+      });
+      const none = await mcpEndpoint(lazy(), b, 't');
       expect(none.status).toBe(401);
       expect(none.headers['WWW-Authenticate']).toBe(challenge());
-      expect(JSON.parse(none.body!)).toMatchObject({ id: 7, error: { message: expect.stringContaining('access token') } });
-      const foreign = await mcpEndpoint(raw({ authorization: 'Bearer sk-whatever' }), b, 't');
+      expect(JSON.parse(none.body!)).toMatchObject({ id: null, error: { message: expect.stringContaining('access token') } });
+      const foreign = await mcpEndpoint(lazy({ authorization: 'Bearer sk-whatever' }), b, 't');
       expect(foreign.headers['WWW-Authenticate']).toBe(challenge('invalid_token'));
+      expect(JSON.parse(foreign.body!)).toMatchObject({ id: null });
+      // Valid-format unknown key rejected by authenticate() also never reads the body.
+      const unknown = await mcpEndpoint(lazy({ authorization: `Bearer ${KEY}` }), backend({ challenge, authenticate: async () => Promise.reject(denied()) }).b, 't');
+      expect(unknown.status).toBe(401);
+      expect(JSON.parse(unknown.body!)).toMatchObject({ id: null });
+      expect(bodyRead).toBe(false);
       expect(log).toEqual([]);
     });
 

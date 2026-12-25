@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { EXPORT_FORMAT, EXPORT_TABLES, EXPORT_VERSION } from '@selfbound/backend/shared/export';
-import { buildExport, exportFileName, type ExportFile, type ExportTables } from '../src/export/index.ts';
-import { relativePath, safeName } from '../src/export/markdown.ts';
+import { buildExport, exportFileName, exportFiles, type ExportFile, type ExportTables } from '../src/export/index.ts';
+import { ExportIndex, issueMarkdown, relativePath, safeName } from '../src/export/markdown.ts';
 import { ZipWriter, crc32 } from '../src/export/zip.ts';
 
 // Data export (SELF-46): the ZIP is read back with the backup's own reader (tooling/backup).
@@ -159,6 +159,31 @@ describe('odd data', () => {
     expect(names).toContain('files/logos/CON_.svg');
     expect(names).toContain('markdown/knowledge/CON_/aux_.md');
     expect(names.filter((n) => n.startsWith('markdown/knowledge/')).length).toBe(4);
+  });
+
+  test('tampered image token cannot produce traversal ZIP path (Zip Slip)', async () => {
+    const tables = fixture() as unknown as Record<string, Record<string, unknown>[]>;
+    tables.files!.push(
+      { _id: 'f3', _creationTime: T0, token: '../../evil', storageId: 'stor1', contentType: 'image/png', size: 4, createdAt: T0, uploadedBy: owner },
+      { _id: 'f4', _creationTime: T0, token: 'nested/path', storageId: 'stor1', contentType: 'image/png', size: 4, createdAt: T0, uploadedBy: owner },
+    );
+    const listed = exportFiles(tables as unknown as ExportTables);
+    expect(listed.some((f) => f.path.includes('..') || f.path.includes('evil') || f.path.includes('nested'))).toBe(false);
+    const result = await buildExport(tables as unknown as ExportTables, { exportedAt: T0, source: 'app', readFiles: reader });
+    const names = [...unzip(result.parts).keys()];
+    expect(names.every((n) => !n.includes('..') && !n.includes('evil') && !n.includes('nested'))).toBe(true);
+  });
+
+  test('IMAGE_RE ReDoS regression: 70 KB repeated http:// + /img/ runs in <50 ms', () => {
+    const tables = fixture();
+    const index = new ExportIndex(tables);
+    index.images.set(TOKEN, `files/images/${TOKEN}.png`);
+    const body = `${'http://'.repeat(10_000)}/img/not43\n![ok](https://example.convex.site/img/${TOKEN})`;
+    index.bodies.set('iss1', { ...tables.issueBodies[0]!, markdown: body });
+    const t0 = performance.now();
+    const md = issueMarkdown(tables.issues[0]!, index, 'markdown/issues/ACME/ACME-1.md');
+    expect(performance.now() - t0).toBeLessThan(50);
+    expect(md).toContain(`![ok](../../../files/images/${TOKEN}.png)`);
   });
 });
 

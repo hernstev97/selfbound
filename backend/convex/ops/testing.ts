@@ -3,7 +3,7 @@ import type { MutationCtx, QueryCtx } from '../_generated/server';
 import type { Actor } from '../lib/actor';
 import { fail, invalid, notFound } from '../lib/errors';
 import { idempotent } from '../lib/idempotency';
-import { LIMITS } from '../shared/constants';
+import { isOwnerKind, LIMITS } from '../shared/constants';
 import { formatReworkComment, TEST_LIMITS, type TestStep } from '../shared/review';
 import { addCommentCore } from './comments';
 import { syncFileRefs } from './files';
@@ -194,6 +194,7 @@ async function markInboxReviewed(ctx: MutationCtx, actor: Actor, issueId: Id<'is
  * in one transaction.
  */
 export async function approveIssue(ctx: MutationCtx, actor: Actor, args: { issueId: Id<'issues'>; requestId?: string }) {
+  if (!isOwnerKind(actor.kind)) fail('access_denied', 'Only the owner can approve issues.');
   return await idempotent(ctx, actor, args.requestId, 'testing.approve', { ...args }, async () => {
     const issue = await getIssue(ctx, args.issueId);
     if (issue.status !== 'in_review') {
@@ -215,6 +216,7 @@ export async function requestRework(
   actor: Actor,
   args: { issueId: Id<'issues'>; note: string; requestId?: string },
 ) {
+  if (!isOwnerKind(actor.kind)) fail('access_denied', 'Only the owner can request rework.');
   return await idempotent(ctx, actor, args.requestId, 'testing.requestRework', { ...args }, async () => {
     const issue = await getIssue(ctx, args.issueId);
     if (issue.status !== 'in_review') {

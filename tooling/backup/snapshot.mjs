@@ -19,12 +19,19 @@ const SIG_EOCD64_LOCATOR = 0x07064b50;
 const SIG_CENTRAL = 0x02014b50;
 const SIG_LOCAL = 0x04034b50;
 
+export const MAX_ZIP_ENTRY_BYTES = 256 * 1024 * 1024;
+export const MAX_ZIP_TOTAL_BYTES = 1024 * 1024 * 1024;
+
 /**
  * Reads all entries of a ZIP file (stored or deflate, including ZIP64).
+ * Caps per-entry and cumulative decompressed size to prevent ZIP-bomb OOMs.
  * @param {Buffer} buf
+ * @param {{ maxEntryBytes?: number, maxTotalBytes?: number }} [options]
  * @returns {Map<string, Buffer>}
  */
-export function readZip(buf) {
+export function readZip(buf, options = {}) {
+  const maxEntryBytes = options.maxEntryBytes ?? MAX_ZIP_ENTRY_BYTES;
+  const maxTotalBytes = options.maxTotalBytes ?? MAX_ZIP_TOTAL_BYTES;
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
     if (buf.readUInt32LE(i) === SIG_EOCD) {
@@ -44,6 +51,7 @@ export function readZip(buf) {
     cdOffset = Number(buf.readBigUInt64LE(eocd64 + 48));
   }
   const entries = new Map();
+  let totalBytes = 0;
   let p = cdOffset;
   for (let n = 0; n < count; n++) {
     if (buf.readUInt32LE(p) !== SIG_CENTRAL) throw new Error('ZIP central directory corrupt.');
@@ -71,14 +79,41 @@ export function readZip(buf) {
     }
     p = extraEnd + commentLen;
     if (name.endsWith('/')) continue;
-    if (buf.readUInt32LE(local) !== SIG_LOCAL) throw new Error(`ZIP local header corrupt: ${name}`);
+    if (!Number.isSafeInteger(size) || size < 0 || size > maxEntryBytes) {
+      throw new Error(`ZIP entry exceeds size limit: ${name}`);
+    }
+    if (totalBytes + size > maxTotalBytes) {
+      throw new Error(`ZIP archive exceeds total size limit: ${name}`);
+    }
+    if (local < 0 || local + 30 > buf.length || buf.readUInt32LE(local) !== SIG_LOCAL) {
+      throw new Error(`ZIP local header corrupt: ${name}`);
+    }
     const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    if (!Number.isSafeInteger(compressed) || compressed < 0 || start + compressed > buf.length) {
+      throw new Error(`ZIP entry truncated: ${name}`);
+    }
     const raw = buf.subarray(start, start + compressed);
+    const entryLimit = Math.min(maxEntryBytes, maxTotalBytes - totalBytes);
     let data;
-    if (method === 0) data = Buffer.from(raw);
-    else if (method === 8) data = inflateRawSync(raw);
-    else throw new Error(`ZIP compression ${method} is not supported: ${name}`);
+    if (method === 0) {
+      if (raw.length > entryLimit) throw new Error(`ZIP entry exceeds size limit: ${name}`);
+      data = Buffer.from(raw);
+    } else if (method === 8) {
+      const maxOutputLength = Math.max(1, Math.min(size, entryLimit));
+      try {
+        data = inflateRawSync(raw, { maxOutputLength });
+      } catch (err) {
+        if (err && typeof err === 'object' && 'code' in err && err.code === 'ERR_BUFFER_TOO_LARGE') {
+          throw new Error(`ZIP entry exceeds size limit: ${name}`);
+        }
+        throw err;
+      }
+    } else {
+      throw new Error(`ZIP compression ${method} is not supported: ${name}`);
+    }
     if (data.length !== size) throw new Error(`Wrong size after decompression: ${name}`);
+    totalBytes += data.length;
+    if (totalBytes > maxTotalBytes) throw new Error(`ZIP archive exceeds total size limit: ${name}`);
     entries.set(name, data);
   }
   return entries;

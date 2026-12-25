@@ -141,15 +141,58 @@ export function branchIdentifiers(branch: string, knownKeys: KnownKeys): string[
 }
 
 /**
+ * Replaces CommonMark inline code spans (matching backtick runs) with a single space in O(n) time.
+ * Pre-indexing each run to its next run of identical length avoids quadratic backtracking on
+ * long unmatched backtick runs or many distinct unmatched run lengths.
+ */
+function stripInlineCode(text: string): string {
+  if (!text.includes('`')) return text;
+  const starts: number[] = [];
+  const lens: number[] = [];
+  const nextSame: number[] = [];
+  const lastByLen = new Map<number, number>();
+  let pos = 0;
+  while ((pos = text.indexOf('`', pos)) !== -1) {
+    let end = pos + 1;
+    while (end < text.length && text.charCodeAt(end) === 96) end++;
+    const len = end - pos;
+    const idx = starts.length;
+    starts.push(pos);
+    lens.push(len);
+    nextSame.push(-1);
+    const prev = lastByLen.get(len);
+    if (prev !== undefined) nextSame[prev] = idx;
+    lastByLen.set(len, idx);
+    pos = end;
+  }
+  const parts: string[] = [];
+  let copyFrom = 0;
+  let r = 0;
+  while (r < starts.length) {
+    const close = nextSame[r]!;
+    if (close !== -1) {
+      parts.push(text.slice(copyFrom, starts[r]!), ' ');
+      copyFrom = starts[close]! + lens[close]!;
+      r = close + 1;
+    } else {
+      r++;
+    }
+  }
+  if (copyFrom === 0) return text;
+  parts.push(text.slice(copyFrom));
+  return parts.join('');
+}
+
+/**
  * Removes places where identifiers don't count: code blocks (``` and ~~~, an
  * unclosed fence runs to the end of the text), inline code (`…`, ``…``) and
  * HTML comments (e.g. placeholders from PR templates).
  */
 export function stripCode(text: string): string {
-  return text
+  const withoutBlocks = text
     .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
-    .replace(/^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]{0,3}\1[ \t]*$|(?![\s\S]))/gm, ' ')
-    .replace(/(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g, ' ');
+    .replace(/^[ \t]{0,3}(`{3,}(?!`)|~{3,}(?!~))[^\n]*\n[\s\S]*?(?:^[ \t]{0,3}\1[ \t]*$|(?![\s\S]))/gm, ' ');
+  return stripInlineCode(withoutBlocks);
 }
 
 /** All known identifiers in a text (title or PR description), excluding code. */
@@ -165,14 +208,7 @@ const ITEM_RE = new RegExp(`(?:https?://linear\\.app/[A-Za-z0-9_-]+/issue/)?${ID
 // List separators: ", ", " and ", ", and ", " & ".
 const SEP_RE = /[ \t]*(?:,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+|[ \t]*&[ \t]*)/iy;
 
-/**
- * Identifiers to close via magic word: "Fixes KIU-1", "closes: kiu-2", also
- * lists like "Fixes KIU-1, KIU-2 and KIU-3". Code does not count.
- */
-export function closingIdentifiers(text: string | null | undefined, knownKeys: KnownKeys): string[] {
-  if (!text) return [];
-  const clean = stripCode(text);
-  const matcher = matcherOf(knownKeys);
+function closingFromClean(clean: string, matcher: Matcher): string[] {
   const found = new Set<string>();
   for (const magic of clean.matchAll(MAGIC_RE)) {
     let pos = magic.index! + magic[0].length;
@@ -190,6 +226,15 @@ export function closingIdentifiers(text: string | null | undefined, knownKeys: K
     }
   }
   return [...found];
+}
+
+/**
+ * Identifiers to close via magic word: "Fixes KIU-1", "closes: kiu-2", also
+ * lists like "Fixes KIU-1, KIU-2 and KIU-3". Code does not count.
+ */
+export function closingIdentifiers(text: string | null | undefined, knownKeys: KnownKeys): string[] {
+  if (!text) return [];
+  return closingFromClean(stripCode(text), matcherOf(knownKeys));
 }
 
 // ---------------------------------------------------------------------------
@@ -247,11 +292,14 @@ export function analyzePullRequestEvent(event: string, payload: unknown, knownKe
       else links.set(identifier, { identifier, via, closes });
     }
   };
-  add(branchIdentifiers(branch, knownKeys), 'branch', true);
-  const titleClosing = new Set(closingIdentifiers(title, knownKeys));
-  const bodyClosing = new Set(closingIdentifiers(body, knownKeys));
-  for (const id of textIdentifiers(title, knownKeys)) add([id], 'title', titleClosing.has(id) || bodyClosing.has(id));
-  for (const id of textIdentifiers(body, knownKeys)) add([id], 'body', bodyClosing.has(id) || titleClosing.has(id));
+  const matcher = matcherOf(knownKeys);
+  add(collect(branch, matcher), 'branch', true);
+  const cleanTitle = title ? stripCode(title) : '';
+  const cleanBody = body ? stripCode(body) : '';
+  const titleClosing = new Set(cleanTitle ? closingFromClean(cleanTitle, matcher) : []);
+  const bodyClosing = new Set(cleanBody ? closingFromClean(cleanBody, matcher) : []);
+  for (const id of cleanTitle ? collect(cleanTitle, matcher) : []) add([id], 'title', titleClosing.has(id) || bodyClosing.has(id));
+  for (const id of cleanBody ? collect(cleanBody, matcher) : []) add([id], 'body', bodyClosing.has(id) || titleClosing.has(id));
 
   const user = isObj(pr.user) ? pr.user : {};
   return {

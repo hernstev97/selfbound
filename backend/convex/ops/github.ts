@@ -41,6 +41,8 @@ const prRefs = (list: unknown) =>
     .slice(0, 20)
     .map((p) => ({ ...pick(p, ['number']), base: { repo: pick(isObj(p.base) ? p.base.repo : undefined, ['url']) } }));
 
+const MAX_PR_BODY_CHARS = 65_536;
+
 /**
  * Reduces the payload to what `analyzePullRequestEvent` and `refreshTargets` read.
  * GitHub payloads are large and contain field names like `_links` that Convex values don't allow.
@@ -49,11 +51,15 @@ export function reduceGithubPayload(event: string, payload: unknown): Json {
   if (!isObj(payload)) return {};
   if (event === 'ping') return pick(payload, ['zen', 'hook_id']);
   const pr = isObj(payload.pull_request) ? payload.pull_request : {};
+  const prFields = pick(pr, ['number', 'title', 'body', 'state', 'draft', 'merged', 'merged_at', 'updated_at', 'html_url']);
+  if (typeof prFields.body === 'string' && prFields.body.length > MAX_PR_BODY_CHARS) {
+    prFields.body = prFields.body.slice(0, MAX_PR_BODY_CHARS);
+  }
   const out: Json = {
     ...pick(payload, ['action', 'number']),
     repository: pick(payload.repository, ['full_name']),
     pull_request: {
-      ...pick(pr, ['number', 'title', 'body', 'state', 'draft', 'merged', 'merged_at', 'updated_at', 'html_url']),
+      ...prFields,
       head: pick(pr.head, ['ref', 'sha']),
       user: pick(pr.user, ['login']),
     },

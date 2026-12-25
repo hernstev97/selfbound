@@ -249,4 +249,24 @@ describe('analyzePullRequestEvent', () => {
     const h = new Headers({ 'x-github-event': 'pull_request' });
     expect(githubHeaders(h)).toEqual({ event: 'pull_request', deliveryId: '', signature: undefined });
   });
+
+  test('ReDoS regression: 50,000 backticks or tildes finish in linear time (<50 ms)', () => {
+    for (const adversarial of [
+      `${'`'.repeat(50_000)}a`,
+      `${'~'.repeat(50_000)}a`,
+      Array.from({ length: 200 }, (_, i) => `${'`'.repeat(i + 1)}a`).join('') + ' Fixes KIU-42',
+    ]) {
+      const payload = prPayload((p) => {
+        p.pull_request.head.ref = 'main';
+        p.pull_request.title = 'Normal title';
+        p.pull_request.body = adversarial;
+      });
+      const t0 = performance.now();
+      const result = analyzePullRequestEvent('pull_request', payload, KNOWN);
+      const elapsed = performance.now() - t0;
+      expect(result.kind).toBe('pull_request');
+      expect(elapsed).toBeLessThan(50);
+    }
+    expect(textIdentifiers('``double ` KIU-1`` and ``unmatched before KIU-2', KNOWN)).toEqual(['KIU-2']);
+  });
 });

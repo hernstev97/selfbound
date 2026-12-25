@@ -2,9 +2,11 @@ import { describe, expect, test } from 'vitest';
 import {
   bearerToken,
   ERR,
+  fromFetchRequest,
   handleMcpHttp,
   INSTRUCTIONS,
   LEGACY_VERSIONS,
+  MAX_BODY_BYTES,
   unauthorizedResponse,
   type McpHttpResponse,
 } from '../../../convex/lib/mcp/protocol';
@@ -249,12 +251,46 @@ describe('transport and JSON-RPC errors', () => {
     expect((await handleMcpHttp(post(msg, { origin: 'https://selfbound.example.com' }), deps)).status).toBe(200);
   });
 
-  test('401 without WWW-Authenticate, with the id from the body', () => {
-    const r = unauthorizedResponse(undefined, JSON.stringify({ jsonrpc: '2.0', id: 42, method: 'initialize' }));
+  test('401 without WWW-Authenticate returns id: null without parsing body', () => {
+    const r = unauthorizedResponse();
     expect(r.status).toBe(401);
     expect(Object.keys(r.headers).map((h) => h.toLowerCase())).not.toContain('www-authenticate');
-    expect(body(r)).toMatchObject({ jsonrpc: '2.0', id: 42, error: { message: expect.stringContaining('API key') } });
-    expect(body(unauthorizedResponse('nope', 'not json')).id).toBeNull();
+    expect(body(r)).toMatchObject({ jsonrpc: '2.0', id: null, error: { message: expect.stringContaining('API key') } });
+    expect(body(unauthorizedResponse('nope')).id).toBeNull();
+  });
+
+  test('oversized body is rejected with 413 before buffering or parsing', async () => {
+    let bodyRead = false;
+    const byHeader = await handleMcpHttp(
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-length': String(MAX_BODY_BYTES + 1) },
+        body: async () => {
+          bodyRead = true;
+          return '{}';
+        },
+      },
+      fakeDeps(),
+    );
+    expect(byHeader.status).toBe(413);
+    expect(bodyRead).toBe(false);
+
+    let pulled = 0;
+    let canceled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled++;
+        controller.enqueue(new Uint8Array(2 * 1024 * 1024).fill(97));
+      },
+      cancel() {
+        canceled = true;
+      },
+    });
+    const req = new Request('https://selfbound.example/mcp', { method: 'POST', body: stream, duplex: 'half' } as RequestInit);
+    const streamed = await handleMcpHttp(fromFetchRequest(req), fakeDeps());
+    expect(streamed.status).toBe(413);
+    expect(canceled).toBe(true);
+    expect(pulled).toBeLessThanOrEqual(6);
   });
 
   test('bearerToken', () => {
