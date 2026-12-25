@@ -1063,7 +1063,7 @@ export class PaletteController {
 
   #issueItems(kind: PaletteKind, query: string): MenuItem[] {
     const store = this.app.store;
-    this.#search.prepare(store.searchVersion.get(), () => store.all(), store.renamedKeys(), (key) => store.byKey(key));
+    this.#search.prepare(store.searchVersion, () => store.all(), store.renamedKeys(), (key) => store.byKey(key));
     // Pickers leave out the issue they act on; search and the command menu find every issue (also the focused one).
     const exclude = new Set(this.#target.kind === 'issues' && kind !== 'search' && kind !== 'command' ? this.#target.ids : []);
     const hits = query ? this.#search.search(query, MAX_ITEMS) : kind === 'search' ? this.recent() : this.recent().filter((i) => !exclude.has(i._id));

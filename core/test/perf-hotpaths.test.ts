@@ -215,20 +215,20 @@ describe('incremental IssueSearch and store.searchVersion', () => {
     await flush();
 
     const v0 = app.store.version.get();
-    const sv0 = app.store.searchVersion.get();
+    const sv0 = app.store.searchVersion;
     expect(sv0).toBeGreaterThan(0);
 
     // Status, priority, and label edit: version bumps, searchVersion stays put.
     client.push('issues:bucket', { bucket: 0 }, [doc(0, { status: 'done', priority: 0, labelIds: ['l1', 'l3'] as never, title: 'Original title' }), initial[1]]);
     await flush();
     expect(app.store.version.get()).toBe(v0 + 1);
-    expect(app.store.searchVersion.get()).toBe(sv0);
+    expect(app.store.searchVersion).toBe(sv0);
 
     // Inbox entry change: version bumps, searchVersion stays put.
     client.push('inbox:list', {}, [entry('i0')]);
     await flush();
     expect(app.store.version.get()).toBe(v0 + 2);
-    expect(app.store.searchVersion.get()).toBe(sv0);
+    expect(app.store.searchVersion).toBe(sv0);
 
     // Palette search still reflects the fresh status and never duplicates exact identifier hits.
     app.palette.open('search');
@@ -240,21 +240,21 @@ describe('incremental IssueSearch and store.searchVersion', () => {
     // Title edit bumps searchVersion and updates search results.
     client.push('issues:bucket', { bucket: 0 }, [doc(0, { status: 'done', priority: 0, title: 'Renamed title' }), initial[1]]);
     await flush();
-    expect(app.store.searchVersion.get()).toBe(sv0 + 1);
+    expect(app.store.searchVersion).toBe(sv0 + 1);
     app.palette.setQuery('Renamed title');
     expect(app.palette.state.get()!.items[0].preview).toBe('i0');
 
     // Deleting an issue bumps searchVersion and removes it from both fuzzy and exact search.
     client.push('issues:bucket', { bucket: 0 }, [doc(0, { status: 'done', priority: 0, title: 'Renamed title', deletedAt: 100 }), initial[1]]);
     await flush();
-    expect(app.store.searchVersion.get()).toBe(sv0 + 2);
+    expect(app.store.searchVersion).toBe(sv0 + 2);
     app.palette.setQuery('ACME-1');
     expect(app.palette.state.get()!.items.some((i) => i.preview === 'i0')).toBe(false);
 
     // Restoring brings it back.
     client.push('issues:bucket', { bucket: 0 }, [doc(0, { status: 'done', priority: 0, title: 'Renamed title' }), initial[1]]);
     await flush();
-    expect(app.store.searchVersion.get()).toBe(sv0 + 3);
+    expect(app.store.searchVersion).toBe(sv0 + 3);
     app.palette.setQuery('ACME-1');
     expect(app.palette.state.get()!.items[0].preview).toBe('i0');
     app.dispose();
@@ -409,7 +409,7 @@ describe('ListController fast paths and team-add meta optimization', () => {
     const changes: number[] = [];
     const stop = app.store.onChange((ids) => changes.push(ids.size));
     const vBefore = app.store.version.get();
-    const svBefore = app.store.searchVersion.get();
+    const svBefore = app.store.searchVersion;
 
     // Add a brand-new team: 0 issues re-enriched, 0 onChange notifications.
     const withNewTeam: Meta = {
@@ -423,7 +423,7 @@ describe('ListController fast paths and team-add meta optimization', () => {
     await flush();
     expect(changes).toEqual([]);
     expect(app.store.version.get()).toBe(vBefore);
-    expect(app.store.searchVersion.get()).toBe(svBefore);
+    expect(app.store.searchVersion).toBe(svBefore);
     expect(app.store.get('i0' as IssueId)).toBe(acmeBefore);
     expect(app.store.get('i1' as IssueId)).toBe(pxBefore);
 
@@ -439,7 +439,7 @@ describe('ListController fast paths and team-add meta optimization', () => {
     expect(app.store.get('i1' as IssueId)).toBe(pxBefore);
     expect(app.store.byKey('NOVA-1')?._id).toBe('i0');
     expect(app.store.byKey('ACME-1')?._id).toBe('i0');
-    expect(app.store.searchVersion.get()).toBe(svBefore + 1);
+    expect(app.store.searchVersion).toBe(svBefore + 1);
     stop();
     app.dispose();
   });

@@ -43,7 +43,7 @@ export class IssueSearch {
   #version = -1;
   #issues: Issue[] = [];
   #haystack: string[] = [];
-  #byKey: Map<string, Issue> | null = new Map();
+  #byKey: Map<string, Issue> | null = null;
   #exactLookup: ((key: string) => Issue | undefined) | null = null;
   #renamed: ReadonlyMap<string, string> = new Map();
 
@@ -61,43 +61,21 @@ export class IssueSearch {
   ) {
     this.#renamed = renamed;
     this.#exactLookup = exactLookup ?? null;
-    if (version === this.#version) {
-      if (!this.#exactLookup && !this.#byKey) {
-        const byKey = new Map<string, Issue>();
-        for (const issue of this.#issues) byKey.set(issue.key.toUpperCase(), issue);
-        this.#byKey = byKey;
-      }
-      return;
-    }
+    if (version === this.#version) return;
     this.#version = version;
-    const list = typeof all === 'function' ? all() : all;
-    const issues: Issue[] = [];
-    const haystack: string[] = [];
-    const byKey = exactLookup ? null : new Map<string, Issue>();
-    for (const issue of list) {
-      if (issue.deletedAt !== undefined || issue.pending) continue;
-      issues.push(issue);
-      haystack.push(haystackOf(issue));
-      if (byKey) byKey.set(issue.key.toUpperCase(), issue);
-    }
-    this.#issues = issues;
-    this.#haystack = haystack;
-    this.#byKey = byKey;
+    this.#issues = (typeof all === 'function' ? all() : all).filter((i) => i.deletedAt === undefined && !i.pending);
+    this.#haystack = this.#issues.map(haystackOf);
+    this.#byKey = null;
   }
 
   /** The issue for the identifier, if the input is one. */
   exact(query: string): Issue | null {
+    const get = this.#exactLookup ?? ((k: string) => (this.#byKey ??= new Map(this.#issues.map((i) => [i.key.toUpperCase(), i]))).get(k));
     for (const candidate of identifierCandidates(query)) {
       const dash = candidate.indexOf('-');
       const current = this.#renamed.get(candidate.slice(0, dash));
-      let hit: Issue | undefined;
-      if (this.#exactLookup) {
-        hit = this.#exactLookup(candidate) ?? (current ? this.#exactLookup(`${current}${candidate.slice(dash)}`) : undefined);
-        if (hit && (hit.deletedAt !== undefined || hit.pending)) hit = undefined;
-      } else if (this.#byKey) {
-        hit = this.#byKey.get(candidate) ?? (current ? this.#byKey.get(`${current}${candidate.slice(dash)}`) : undefined);
-      }
-      if (hit) return hit;
+      const hit = get(candidate) ?? (current ? get(`${current}${candidate.slice(dash)}`) : undefined);
+      if (hit && hit.deletedAt === undefined && !hit.pending) return hit;
     }
     return null;
   }
@@ -126,21 +104,19 @@ export class IssueSearch {
     if (!q) return [];
     const results: Issue[] = [];
     const seen = new Set<IssueId>();
+    const add = (issue: Issue) => {
+      if (seen.has(issue._id)) return;
+      seen.add(issue._id);
+      results.push(issue);
+    };
     // An identifier like "kiu-106", "kiu106" or "kiu 106" comes first.
     const hit = this.exact(q);
-    if (hit) {
-      results.push(hit);
-      seen.add(hit._id);
-    }
+    if (hit) add(hit);
     if (!uf) {
       void loadFuzzy();
       const tokens = q.split(/\s+/);
       for (let i = 0; i < this.#haystack.length && results.length < limit; i++) {
-        const issue = this.#issues[i];
-        if (!seen.has(issue._id) && tokens.every((token) => this.#haystack[i].includes(token))) {
-          results.push(issue);
-          seen.add(issue._id);
-        }
+        if (tokens.every((token) => this.#haystack[i].includes(token))) add(this.#issues[i]);
       }
       return results;
     }
@@ -154,10 +130,7 @@ export class IssueSearch {
       order = idxs;
     }
     for (const idx of order) {
-      const issue = this.#issues[idx];
-      if (seen.has(issue._id)) continue;
-      results.push(issue);
-      seen.add(issue._id);
+      add(this.#issues[idx]);
       if (results.length >= limit) break;
     }
     return results;

@@ -64,18 +64,10 @@ export class SliceFamily<K, T> {
     else slice.set(next ? next(slice.get()) : this.create(key));
   }
 
-  refreshAll() {
+  refreshAll(next?: (key: K, current: T) => T) {
     for (const [key, slice] of this.#slices) {
       if (!slice.observed) this.#slices.delete(key);
-      else slice.set(this.create(key));
-    }
-  }
-
-  /** Run a callback for every observed slice and drop unobserved ones. */
-  forEachObserved(fn: (key: K, slice: Slice<T>) => void) {
-    for (const [key, slice] of this.#slices) {
-      if (!slice.observed) this.#slices.delete(key);
-      else fn(key, slice);
+      else slice.set(next ? next(key, slice.get()) : this.create(key));
     }
   }
 
