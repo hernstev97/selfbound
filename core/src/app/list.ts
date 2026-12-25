@@ -166,7 +166,7 @@ export class ListController {
   #scroll = new Map<string, number>();
   #scroller: HTMLElement | null = null;
   #keep = new Set<IssueId>();
-  #recentFocus = 0;
+  #recentFocus = -Infinity;
   // Lookup tables, rebuilt when meta changes
   #labels = new Map<string, { name: string; hue: number }>();
   #projects = new Map<string, string>();

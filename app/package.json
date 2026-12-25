@@ -44,7 +44,7 @@
     "prosemirror-state": "1.4.4",
     "prosemirror-tables": "1.8.5",
     "prosemirror-transform": "1.12.8",
-    "prosemirror-view": "1.44.1",
+    "prosemirror-view": "1.42.6",
     "shiki": "4.6.1",
     "svelte": "5.60.2"
   },

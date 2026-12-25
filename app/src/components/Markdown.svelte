@@ -143,18 +143,31 @@
     const set = keep ? opened.get(keep) : local;
     if (!root) return;
     root.querySelectorAll<HTMLDetailsElement>('details.callout-agent').forEach((el, i) => {
-      el.open = !!set?.has(i);
+      const want = !!set?.has(i);
+      if (el.open !== want) {
+        el.dataset.syncOpen = String(want);
+        el.open = want;
+      }
     });
   });
+  function setAgentOpen(el: HTMLDetailsElement, open: boolean) {
+    if (!root) return;
+    const i = [...root.querySelectorAll('details.callout-agent')].indexOf(el);
+    if (i < 0) return; // replaced in the meantime
+    const set = keep ? (opened.get(keep) ?? remember(keep)) : local;
+    if (open) set.add(i);
+    else set.delete(i);
+  }
   // `toggle` does not bubble: caught on the way down.
   function agentToggle(event: Event) {
     const el = event.target as HTMLElement;
     if (!root || !(el instanceof HTMLDetailsElement) || !el.classList.contains('callout-agent')) return;
-    const i = [...root.querySelectorAll('details.callout-agent')].indexOf(el);
-    if (i < 0) return; // replaced in the meantime
-    const set = keep ? (opened.get(keep) ?? remember(keep)) : local;
-    if (el.open) set.add(i);
-    else set.delete(i);
+    if (el.dataset.syncOpen !== undefined) {
+      const expected = el.dataset.syncOpen === 'true';
+      delete el.dataset.syncOpen;
+      if (el.open === expected) return;
+    }
+    setAgentOpen(el, el.open);
   }
   function remember(key: string) {
     if (opened.size >= 200) opened.delete(opened.keys().next().value!);
@@ -185,8 +198,16 @@
 
   async function onclick(event: MouseEvent) {
     // Opening or closing agent details does not start editing the text.
-    if ((event.target as Element).closest('summary')) {
+    const summary = (event.target as Element).closest('summary');
+    if (summary) {
       event.stopPropagation();
+      const details = summary.closest<HTMLDetailsElement>('details.callout-agent');
+      if (details) {
+        // Record synchronously for the current `keep` before navigation can race the async `toggle` event.
+        const next = !details.open;
+        details.dataset.syncOpen = String(next);
+        setAgentOpen(details, next);
+      }
       return;
     }
     // Using a chart (table toggle, hovering and clicking in the plot) does not start editing the text.
