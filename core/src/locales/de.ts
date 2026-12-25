@@ -1,6 +1,7 @@
 // German UI strings of core (English text → German). See core/src/i18n.ts.
 // One group per source file; keep entries under the comment of the file that uses them.
-import { ctx, type Dictionary } from '../i18n.ts';
+import type { Dictionary } from '../i18n.ts';
+import { ctx } from './ctx.ts';
 
 export default {
   // format.ts

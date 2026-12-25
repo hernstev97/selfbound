@@ -114,6 +114,23 @@ describe('deploy-web build environment', () => {
       placeholderProblems({ convexDeployment: 'my-prod-1', appUrl: 'https://issues.acme.dev', clerkPublishableKey: 'pk_live_abc', vercelScope: 'acme', branchPrefix: '' }),
       [],
     );
+    // Only the actual hostname (or subdomain) of selfbound.example.com counts as the example URL.
+    assert.equal(
+      placeholderProblems({ convexDeployment: 'my-prod-1', appUrl: 'https://app.selfbound.example.com/path', clerkPublishableKey: 'pk_live_abc', vercelScope: 'acme', branchPrefix: '' }).length,
+      1,
+    );
+    assert.equal(
+      placeholderProblems({ convexDeployment: 'my-prod-1', appUrl: 'https://SELFBOUND.EXAMPLE.COM/', clerkPublishableKey: 'pk_live_abc', vercelScope: 'acme', branchPrefix: '' }).length,
+      1,
+    );
+    assert.deepEqual(
+      placeholderProblems({ convexDeployment: 'my-prod-1', appUrl: 'https://issues.acme.dev/?ref=selfbound.example.com', clerkPublishableKey: 'pk_live_abc', vercelScope: 'acme', branchPrefix: '' }),
+      [],
+    );
+    assert.deepEqual(
+      placeholderProblems({ convexDeployment: 'my-prod-1', appUrl: 'https://notselfbound.example.com', clerkPublishableKey: 'pk_live_abc', vercelScope: 'acme', branchPrefix: '' }),
+      [],
+    );
   });
 });
 

@@ -1,5 +1,6 @@
 // German UI strings (components), English text → German. See core/src/i18n.ts.
-import { ctx, type Dictionary } from '@selfbound/core/i18n';
+import type { Dictionary } from '@selfbound/core/i18n';
+import { ctx } from '@selfbound/core/locales/ctx';
 
 export default {
   // PerfOverlay.svelte

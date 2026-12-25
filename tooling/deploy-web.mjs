@@ -84,11 +84,22 @@ function filesIn(dir) {
     .filter((f) => statSync(f).isFile());
 }
 
+/** Returns true when `appUrl` points at the example host from deploy/instance.example.json. */
+function isExampleAppUrl(appUrl) {
+  if (!appUrl) return false;
+  try {
+    const host = new URL(appUrl).hostname.toLowerCase();
+    return host === 'selfbound.example.com' || host.endsWith('.selfbound.example.com');
+  } catch {
+    return false;
+  }
+}
+
 /** Rejects unedited placeholder values from deploy/instance.example.json before building. */
 export function placeholderProblems(instance, buildOnly = false) {
   const bad = [];
   if (instance.convexDeployment === 'happy-otter-123') bad.push('convexDeployment is still the example value "happy-otter-123"');
-  if (instance.appUrl?.includes('selfbound.example.com')) bad.push('appUrl is still the example address "selfbound.example.com"');
+  if (isExampleAppUrl(instance.appUrl)) bad.push('appUrl is still the example address "selfbound.example.com"');
   if (instance.clerkPublishableKey?.includes('REPLACE_ME')) bad.push('clerkPublishableKey still contains "REPLACE_ME"');
   if (!buildOnly && instance.vercelScope === 'your-vercel-team') bad.push('vercelScope is still the example value "your-vercel-team"');
   if (instance.branchPrefix === 'your-github-login') bad.push('branchPrefix is still the example value "your-github-login"');

@@ -41,8 +41,7 @@
     dirtyFrom = ids.length;
     return { offsets: offsetsBuf, v };
   });
-  const offsets = $derived(layout.offsets);
-  const range = $derived((void layout.v, computeVariableWindow(offsets, scrollTop, height)));
+  const range = $derived(computeVariableWindow(layout.offsets, scrollTop, height));
   const start = $derived(range.start);
   const end = $derived(range.end);
   const visible = $derived(column.ids.slice(start, end));
@@ -58,7 +57,7 @@
       span(index) {
         const id = column.ids[index];
         const h = measured.get(id);
-        const top = offsets[index] ?? 0;
+        const top = layout.offsets[index] ?? 0;
         return { top, bottom: top + (h ?? CARD_ESTIMATE), measured: h !== undefined };
       },
     });
@@ -71,13 +70,13 @@
       if (el.clientWidth === width) return;
       width = el.clientWidth;
       // Keep the first visible card where it is: everything above it goes back to estimates.
-      const first = indexAt(offsets, el.scrollTop);
-      const inset = el.scrollTop - (offsets[first] ?? 0);
+      const first = indexAt(layout.offsets, el.scrollTop);
+      const inset = el.scrollTop - (layout.offsets[first] ?? 0);
       measured.clear();
       for (const card of el.querySelectorAll<HTMLElement>('.card')) measured.set(card.dataset.id as IssueId, card.offsetHeight);
       dirtyFrom = 0;
       version++;
-      void tick().then(() => (el.scrollTop = (offsets[first] ?? 0) + inset));
+      void tick().then(() => (el.scrollTop = (layout.offsets[first] ?? 0) + inset));
     });
     resize.observe(el);
     scrollEl = el;
@@ -182,9 +181,9 @@
   </header>
   {#if !column.collapsed}
     <div class="column-scroll" data-testid="column-scroll" onscroll={(e) => (scrollTop = e.currentTarget.scrollTop)} {@attach scroller}>
-      <div class="column-inner" style:height="{offsets[column.ids.length]}px">
+      <div class="column-inner" style:height="{layout.offsets[column.ids.length]}px">
         {#each visible as id, i (id)}
-          <Card {id} top={offsets[start + i]} observe={observeCard} />
+          <Card {id} top={layout.offsets[start + i]} observe={observeCard} />
         {/each}
       </div>
     </div>

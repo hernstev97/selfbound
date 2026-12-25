@@ -95,7 +95,7 @@ export function tc(context: string, text: string, params?: Record<string, string
   return fill(entry === undefined ? text : typeof entry === 'string' ? entry : entry[0], params);
 }
 
-/** Dictionary key for tc(), for dictionary files: `[ctx('verb', 'Open')]: 'Öffnen'`. */
+/** Dictionary key for tc(), for dictionary files. (Locales import core/src/locales/ctx.ts directly so they never import back into the startup chunk.) */
 export function ctx(context: string, text: string): string {
   return `${context}${CONTEXT}${text}`;
 }

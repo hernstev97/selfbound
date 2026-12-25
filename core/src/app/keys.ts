@@ -90,7 +90,9 @@ export class KeyController {
     }
 
     // Any other open modal dialog (image viewer, roadmap export, settings dialogs) owns the keyboard.
-    if (typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]:not([inert])')) return;
+    // Check ancestors for `inert` too: Svelte `out:leave` marks the outer overlay inert immediately
+    // while the inner `[aria-modal="true"]` fades out, so shortcuts must resume right away.
+    if (typeof document !== 'undefined' && hasActiveModal()) return;
 
     if (isEditable(e.target)) {
       const el = e.target as HTMLElement;
@@ -177,6 +179,13 @@ export class KeyController {
     const focus = list.focusId();
     if (list.order().length) list.focus(focus && list.isVisible(focus) ? focus : list.order()[0], true);
   }
+}
+
+function hasActiveModal(): boolean {
+  for (const el of document.querySelectorAll('[aria-modal="true"]')) {
+    if (!el.closest('[inert]')) return true;
+  }
+  return false;
 }
 
 function consume(e: KeyboardEvent, run: () => void) {
