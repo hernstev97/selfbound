@@ -191,6 +191,11 @@ describe('Text and revisions', () => {
 describe('Search', () => {
   test('chunks: no URLs, split at headings and paragraphs, none too long', () => {
     expect(plainText('See [report](https://example.org/a) and https://example.org/b plus ![map](/img/x)')).toBe('See report and plus map');
+    expect(plainText('See [titled](https://example.org/a "Report title")')).toBe('See titled');
+    const t0 = performance.now();
+    expect(plainText('['.repeat(200_000))).toBe('['.repeat(200_000));
+    expect(plainText('[a](a'.repeat(30_000))).toBe('[a](a'.repeat(30_000));
+    expect(performance.now() - t0).toBeLessThan(50);
     const para = 'word '.repeat(300).trim(); // 1499 characters
     const chunks = searchChunks([para, para, '# New chapter', para, 'x'.repeat(9000)].join('\n\n'));
     expect(chunks.every((c) => c.length <= CHUNK_CHARS)).toBe(true);

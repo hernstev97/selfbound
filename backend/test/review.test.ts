@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { api } from '../convex/_generated/api';
 import { purgeIssue } from '../convex/ops/issues';
+import { approveIssue, requestRework } from '../convex/ops/testing';
 import { defaultOptionId, extractMarkdownImages, formatReworkComment, REWORK_MARKER } from '../convex/shared/review';
 import { createOne, expectCode, fixture, getIssue, historyOf, setup, stateId, type Client, type T } from './helpers';
 
@@ -205,10 +206,17 @@ describe('decisions (UI ops + MCP)', () => {
       issue: { identifier: 'ORB-1', title: 'Checkout layout' },
     });
 
-    // Cannot remove the chosen option while decided.
-    const badUpdate = await call('update_decision', { id: decisionId, options: [{ id: 'B', label: 'Only B' }] });
-    expect(badUpdate.ok).toBe(false);
-    expect(badUpdate.error).toContain('Reopen it first');
+    // Cannot mutate title, context, or options while decided (even if keeping chosenOptionId).
+    for (const patch of [
+      { title: 'Tampered question' },
+      { context: 'Tampered context' },
+      { options: [{ id: 'B', label: 'Only B' }] },
+      { options: [{ id: 'A', label: 'Rewritten meaning of A' }] },
+    ]) {
+      const badUpdate = await call('update_decision', { id: decisionId, ...patch });
+      expect(badUpdate.ok).toBe(false);
+      expect(badUpdate.error).toContain('Reopen it first');
+    }
 
     // Reopen via MCP, then dismiss via MCP.
     const reopened = await call('reopen_decision', { id: decisionId });
@@ -218,6 +226,10 @@ describe('decisions (UI ops + MCP)', () => {
     const dismissed = await call('resolve_decision', { id: decisionId, status: 'dismissed', note: 'Deferred to Q3' });
     expect(dismissed.ok, dismissed.error).toBe(true);
     expect((await call('get_decision', { id: decisionId })).value).toMatchObject({ status: 'dismissed', note: 'Deferred to Q3' });
+    // Dismissed decisions cannot have title/context/options edited without reopening either.
+    const badDismissed = await call('update_decision', { id: decisionId, title: 'Edit dismissed' });
+    expect(badDismissed.ok).toBe(false);
+    expect(badDismissed.error).toContain('Reopen it first');
 
     // Purging the linked issue unlinks issueId without deleting the decision.
     await t.run(async (ctx) => {
@@ -333,6 +345,17 @@ describe('testing protocol (UI ops + MCP)', () => {
     const plans = await owner.query(api.testing.plans, { teamId: f.orb });
     expect(plans).toHaveLength(1);
     expect(plans[0]?.steps[0]).toMatchObject({ id: '1', done: true });
+
+    // Defense-in-depth: non-owner actors cannot call approveIssue or requestRework directly.
+    const agentId = await t.run(async (ctx) => (await ctx.db.query('agents').first())!._id);
+    await expectCode(
+      t.run(async (ctx) => await approveIssue(ctx, { kind: 'agent', agentId }, { issueId: firstId })),
+      'access_denied',
+    );
+    await expectCode(
+      t.run(async (ctx) => await requestRework(ctx, { kind: 'agent', agentId }, { issueId: firstId, note: 'nope' })),
+      'access_denied',
+    );
 
     // Rework rejects empty note; with a note it posts warning comment, moves to todo, and clears inbox entry.
     await expectCode(owner.mutation(api.testing.requestRework, { issueId: firstId, note: '   ' }), 'invalid');

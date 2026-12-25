@@ -64,7 +64,8 @@ export const ERR_UNAUTHORIZED = -31001;
 export interface McpHttpRequest {
   method: string;
   headers: Headers | Record<string, string | string[] | undefined>;
-  body: string;
+  /** Raw body text, or a lazy reader invoked only after auth and header checks pass. */
+  body: string | (() => Promise<string>);
 }
 
 export interface McpHttpResponse {
@@ -112,7 +113,13 @@ export class ToolError extends Error {
 }
 
 // Room for a 5 MB image as base64 (upload_image); only authenticated agents get this far.
-const MAX_BODY_BYTES = 8 * 1024 * 1024;
+export const MAX_BODY_BYTES = 8 * 1024 * 1024;
+
+class BodyTooLargeError extends Error {
+  constructor() {
+    super(`Request body too large (max ${MAX_BODY_BYTES} bytes)`);
+  }
+}
 
 /**
  * Cache hints, mandatory on `server/discover` and `tools/list` since 2026-07-28
@@ -152,25 +159,18 @@ function rpcError(status: number, id: Id | null, code: number, message: string, 
 
 /**
  * 401 without `WWW-Authenticate` (agent keys): clients then report the error instead of
- * starting an OAuth flow.
+ * starting an OAuth flow. Never reads or parses an unauthenticated request body.
  */
-export function unauthorizedResponse(message = 'Missing, invalid or revoked API key.', rawBody?: string): McpHttpResponse {
-  let id: Id | null = null;
-  try {
-    const parsed: unknown = rawBody ? JSON.parse(rawBody) : undefined;
-    if (isObj(parsed) && (typeof parsed.id === 'string' || typeof parsed.id === 'number')) id = parsed.id;
-  } catch {
-    // body does not matter
-  }
-  return rpcError(401, id, ERR_UNAUTHORIZED, message);
+export function unauthorizedResponse(message = 'Missing, invalid or revoked API key.'): McpHttpResponse {
+  return rpcError(401, null, ERR_UNAUTHORIZED, message);
 }
 
 /**
  * 401 for connectors (OAuth): with `WWW-Authenticate: Bearer resource_metadata=…`, which makes
  * claude.ai and ChatGPT start the sign-in or refresh their token.
  */
-export function oauthUnauthorizedResponse(wwwAuthenticate: string, rawBody?: string): McpHttpResponse {
-  const response = unauthorizedResponse('Missing, invalid or expired access token.', rawBody);
+export function oauthUnauthorizedResponse(wwwAuthenticate: string): McpHttpResponse {
+  const response = unauthorizedResponse('Missing, invalid or expired access token.');
   return { ...response, headers: { ...response.headers, 'WWW-Authenticate': wwwAuthenticate } };
 }
 
@@ -181,9 +181,46 @@ export function bearerToken(headers: McpHttpRequest['headers']): string | undefi
   return match?.[1];
 }
 
-/** For the Convex HTTP action: `Request` → `McpHttpRequest`. */
-export async function fromFetchRequest(request: Request): Promise<McpHttpRequest> {
-  return { method: request.method, headers: request.headers, body: request.method === 'POST' ? await request.text() : '' };
+async function readFetchBody(request: Request, maxBytes = MAX_BODY_BYTES): Promise<string> {
+  if (request.method.toUpperCase() !== 'POST') return '';
+  const declared = Number(request.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    void request.body?.cancel();
+    throw new BodyTooLargeError();
+  }
+  const reader = request.body?.getReader();
+  if (!reader) {
+    const text = await request.text();
+    if (text.length > maxBytes || (text.length * 3 > maxBytes && new TextEncoder().encode(text).byteLength > maxBytes)) {
+      throw new BodyTooLargeError();
+    }
+    return text;
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+    total += bytes.byteLength;
+    if (total > maxBytes) {
+      void reader.cancel();
+      throw new BodyTooLargeError();
+    }
+    chunks.push(bytes);
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder('utf-8').decode(combined);
+}
+
+/** For the Convex HTTP action: `Request` → `McpHttpRequest` with a lazy, size-capped body reader. */
+export function fromFetchRequest(request: Request): McpHttpRequest {
+  return { method: request.method, headers: request.headers, body: () => readFetchBody(request) };
 }
 
 /** For the Convex HTTP action: `McpHttpResponse` → `Response`. */
@@ -282,7 +319,29 @@ export async function handleMcpHttp(request: McpHttpRequest, deps: McpDeps): Pro
     return rpcError(403, null, ERR.INVALID_REQUEST, `Origin not allowed: ${origin}`);
   }
 
-  if (request.body.length > MAX_BODY_BYTES) {
+  const declared = Number(header('content-length'));
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    return rpcError(413, null, ERR.INVALID_REQUEST, `Request body too large (max ${MAX_BODY_BYTES} bytes)`);
+  }
+
+  let rawBody: string;
+  if (typeof request.body === 'function') {
+    try {
+      rawBody = await request.body();
+    } catch (error) {
+      if (error instanceof BodyTooLargeError) {
+        return rpcError(413, null, ERR.INVALID_REQUEST, error.message);
+      }
+      throw error;
+    }
+  } else {
+    rawBody = request.body;
+  }
+
+  if (
+    rawBody.length > MAX_BODY_BYTES ||
+    (rawBody.length * 3 > MAX_BODY_BYTES && new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES)
+  ) {
     return rpcError(413, null, ERR.INVALID_REQUEST, `Request body too large (max ${MAX_BODY_BYTES} bytes)`);
   }
 
@@ -290,7 +349,7 @@ export async function handleMcpHttp(request: McpHttpRequest, deps: McpDeps): Pro
   // application/json, which every client understands per the specification.
   let message: unknown;
   try {
-    message = JSON.parse(request.body);
+    message = JSON.parse(rawBody);
   } catch {
     return rpcError(400, null, ERR.PARSE, 'Parse error: body is not valid JSON');
   }

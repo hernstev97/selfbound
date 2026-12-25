@@ -516,10 +516,11 @@ function lines(items: string[]) {
 
 /** Rough Markdown-to-text conversion for the notification preview. */
 export function plainPreview(markdown: string, max = 160) {
-  const text = markdown
+  const head = markdown.slice(0, Math.max(2000, max * 2));
+  const text = head
     .replace(/```[\s\S]*?```/g, ' [Code] ')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ` ${pushText('[Image]')} `)
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/!\[[^\]\[]*\]\([^()]*\)/g, ` ${pushText('[Image]')} `)
+    .replace(/\[([^\]\[]*)\]\([^()]*\)/g, '$1')
     .replace(/^\s{0,3}>\s*\[![A-Za-z]+\][ \t]*/gm, '') // info panel marker, the title stays
     .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
     .replace(/[*_`~]+/g, '')

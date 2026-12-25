@@ -310,16 +310,13 @@ export async function updateDecisionCore(
   now: number,
 ) {
   const decision = await getDecisionDoc(ctx, args.id);
+  if (decision.status !== 'open' && (args.title !== undefined || args.context !== undefined || args.options !== undefined)) {
+    invalid(`Cannot edit the question, context or options of a ${decision.status} decision. Reopen it first.`);
+  }
   const patch: Partial<Doc<'decisions'>> = {};
   if (args.title !== undefined) patch.title = checkDecisionTitle(args.title);
   if (args.context !== undefined) patch.context = checkDecisionContext(args.context);
-  if (args.options !== undefined) {
-    const options = checkOptions(args.options);
-    if (decision.status === 'decided' && decision.chosenOptionId && !options.some((o) => o.id === decision.chosenOptionId)) {
-      invalid(`Cannot remove the chosen option "${decision.chosenOptionId}" of a decided decision. Reopen it first.`);
-    }
-    patch.options = options;
-  }
+  if (args.options !== undefined) patch.options = checkOptions(args.options);
   if (args.projectId !== undefined) {
     patch.projectId = args.projectId === null ? undefined : (await checkProject(ctx, decision.teamId, args.projectId))._id;
   }

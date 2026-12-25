@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
+import { crc32, deflateRawSync } from 'node:zlib';
 import { ZipWriter } from '../../core/src/export/zip.ts';
 import { readZip } from '../backup/snapshot.mjs';
 
@@ -66,5 +67,38 @@ describe('tooling/export', () => {
     const run = spawnSync(process.execPath, ['tooling/export/index.mjs', '--from', join(dir, 'x.zip'), '--out', join(dir, 'out')], { cwd: root, encoding: 'utf8' });
     assert.notEqual(run.status, 0);
     assert.match(run.stderr, /No teams and no issues/);
+  });
+
+  it('rejects an oversized deflate ZIP bomb before OOM', () => {
+    const raw = Buffer.alloc(2 * 1024 * 1024);
+    const packed = deflateRawSync(raw);
+    const name = Buffer.from('bomb.jsonl');
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(crc32(raw), 14);
+    local.writeUInt32LE(packed.length, 18);
+    local.writeUInt32LE(32, 22); // spoofed small uncompressed size
+    local.writeUInt16LE(name.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(crc32(raw), 16);
+    central.writeUInt32LE(packed.length, 20);
+    central.writeUInt32LE(32, 24); // spoofed small uncompressed size
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(0, 42);
+    const cdOffset = 30 + name.length + packed.length;
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(46 + name.length, 12);
+    eocd.writeUInt32LE(cdOffset, 16);
+    const bomb = Buffer.concat([local, name, packed, central, name, eocd]);
+    assert.throws(() => readZip(bomb), /size limit/);
   });
 });

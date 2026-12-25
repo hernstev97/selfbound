@@ -115,8 +115,8 @@ export async function mcpEndpoint(
   // Agent key (or OAuth off): plain 401. Otherwise 401 with a sign-in challenge.
   const unauthorized = () =>
     isKey || !backend.challenge
-      ? unauthorizedResponse(undefined, req.body)
-      : oauthUnauthorizedResponse(backend.challenge(key === undefined ? undefined : 'invalid_token'), req.body);
+      ? unauthorizedResponse()
+      : oauthUnauthorizedResponse(backend.challenge(key === undefined ? undefined : 'invalid_token'));
   if (!key || (isKey && !KEY_FORMAT.test(key)) || (!isKey && !isAccessToken)) return unauthorized();
   const keyHash = await backend.sha256(key);
   let agent: { agentId: string; name: string };

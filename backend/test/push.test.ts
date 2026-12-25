@@ -243,6 +243,80 @@ describe('delivery', () => {
     await expect(
       owner.mutation(api.push.subscribe, { endpoint: 'http://insecure.example', ...browser.target, device: 'x', vapidKey: 'x' }),
     ).rejects.toThrow('https');
+
+    for (const bad of [
+      'https://127.0.0.1/x',
+      'https://127.0.0.1./x',
+      'https://[::1]/x',
+      'https://localhost/x',
+      'https://sub.localhost/x',
+      'https://printer.local/x',
+      'https://metadata.google.internal/x',
+      'https://2130706433/x',
+      'https://0x7f000001/x',
+      'https://0177.0.0.1/x',
+      'https://user:pass@push.example/x',
+      'https://push.example:8443/x',
+    ]) {
+      await expect(
+        owner.mutation(api.push.subscribe, { endpoint: bad, ...browser.target, device: 'x', vapidKey: 'x' }),
+        bad,
+      ).rejects.toThrow();
+    }
+  });
+
+  test('SSRF hardening: send uses redirect: manual, rejects 302, blocks stored bad endpoints and caps error body reads', async () => {
+    const { t, owner } = setup();
+    const browser = await fakeBrowser();
+    const endpoint = await subscribe(owner, browser);
+
+    // 302 redirect is rejected and fetch receives redirect: 'manual'.
+    const calls: { url: string; init: RequestInit }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        calls.push({ url, init });
+        return new Response('', { status: 302, headers: { Location: 'http://127.0.0.1/internal' } });
+      }),
+    );
+    const redirected = await owner.action(api.push.sendTest, { endpoint });
+    expect(redirected.ok).toBe(false);
+    expect(redirected.error).toContain('302');
+    expect(calls[0]?.init.redirect).toBe('manual');
+
+    // Stored internal endpoint (e.g. legacy DB row) is rejected before fetch is called.
+    const sub = (await t.run(async (ctx) => await ctx.db.query('pushSubscriptions').first()))!;
+    await t.run(async (ctx) => await ctx.db.patch('pushSubscriptions', sub._id, { endpoint: 'https://127.0.0.1/ssrf' }));
+    const blockedFetch = vi.fn();
+    vi.stubGlobal('fetch', blockedFetch);
+    const blocked = await owner.action(api.push.sendTest, { endpoint: 'https://127.0.0.1/ssrf' });
+    expect(blocked.ok).toBe(false);
+    expect(blockedFetch).not.toHaveBeenCalled();
+
+    // Error response body reading stops after at most 1 KB and cancels the stream.
+    await t.run(async (ctx) => await ctx.db.patch('pushSubscriptions', sub._id, { endpoint }));
+    let pulled = 0;
+    let canceled = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            pulled++;
+            controller.enqueue(new Uint8Array(512).fill(65));
+          },
+          cancel() {
+            canceled = true;
+          },
+        });
+        return new Response(stream, { status: 500 });
+      }),
+    );
+    const bigErr = await owner.action(api.push.sendTest, { endpoint });
+    expect(bigErr.ok).toBe(false);
+    expect(bigErr.error).toBe(`500 ${'A'.repeat(150)}`);
+    expect(pulled).toBeLessThanOrEqual(3);
+    expect(canceled).toBe(true);
   });
 });
 
@@ -263,6 +337,9 @@ describe('bundling', () => {
   test('preview from Markdown', () => {
     expect(plainPreview('# Title\n\n- Point *one*\n```js\nx\n```\n![Picture](a.png)')).toBe('Title Point one [Code] [Image]');
     expect(plainPreview('> [!WARNING] Careful\n> Check twice')).toBe('Careful Check twice');
+    const t0 = performance.now();
+    expect(plainPreview('!['.repeat(25_000)).length).toBeLessThanOrEqual(160);
+    expect(performance.now() - t0).toBeLessThan(50);
   });
 });
 

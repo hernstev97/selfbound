@@ -17,6 +17,7 @@ const EXTENSION: Record<string, string> = {
   'image/gif': 'gif',
   'image/svg+xml': 'svg',
 };
+const IMAGE_TOKEN_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const ext = (contentType: string | undefined) => (contentType && EXTENSION[contentType] ? `.${EXTENSION[contentType]}` : '');
 
 /** The stored files of an export: referenced images (orphans waiting for cleanup are left out) and team logos. */
@@ -31,6 +32,7 @@ export function exportFiles(tables: ExportTables): ExportFile[] {
   };
   for (const f of tables.files) {
     if (f.deleteAfter !== undefined) continue;
+    if (typeof f.token !== 'string' || !IMAGE_TOKEN_RE.test(f.token)) continue;
     add({ storageId: f.storageId, path: `files/images/${f.token}${ext(f.contentType)}`, contentType: f.contentType, token: f.token });
   }
   for (const team of tables.teams) {

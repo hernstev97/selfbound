@@ -35,7 +35,7 @@ const FIELD: Record<string, string> = {
   publicSummary: 'public summary',
   publicImage: 'public image',
 };
-const IMAGE_RE = /(?:https?:\/\/[^\s()<>"']*)?\/img\/([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/g;
+const IMAGE_RE = /(?:https?:\/\/(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::\d+)?)?\/img\/([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/g;
 
 type Any = Record<string, unknown>;
 
