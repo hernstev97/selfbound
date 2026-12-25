@@ -48,6 +48,8 @@ type ChangeListener = (ids: ReadonlySet<IssueId>) => void;
 const DERIVED = new Set(['key', 'pending', 'inbox']);
 /** After this long without a connection the app shows "Offline", also during start. */
 const OFFLINE_AFTER = 3000;
+/** Coalesce intermediate initial-sync server buckets after first paint to avoid O(N^2) list recomputes. */
+const LOAD_COALESCE_MS = 80;
 
 /** Equality for JSON-like values (numbers, strings, arrays, plain objects). */
 export function sameValue(a: unknown, b: unknown): boolean {
@@ -175,6 +177,8 @@ export class IssueStore {
   readonly sync = new Slice<SyncState>({ phase: 'empty', pending: 0, connected: false, offline: false, visible: false, text: '' });
   /** Increases on every real change to the set of issues. */
   readonly version = new Slice(0);
+  /** Increases only when issues are added/removed or search-indexed fields (key, title, deletedAt, pending, teamId) change. */
+  searchVersion = 0;
   /** Kind of entries in the active sprint: planned / added late */
   readonly sprintKinds = new Slice<ReadonlyMap<IssueId, SprintItemKind>>(new Map());
   /** Names for the activity feed by actor: agent ID → name, and OWNER_KIND → the owner's display name (once set) */
@@ -182,6 +186,7 @@ export class IssueStore {
   readonly maxSeq = new Slice(-1);
 
   #teams = new Map<string, TeamDoc>();
+  #unknownTeams = false;
   /** Open inbox entries by issue; an issue picks its entry up when it arrives (#enrich) */
   #entries = new Map<IssueId, InboxEntry>();
   #inboxFromServer = false;
@@ -209,8 +214,13 @@ export class IssueStore {
   #bucketIds = new Map<number, Set<IssueId>>();
   #bucketSubs = new Map<number, () => void>();
   #liveBuckets = new Set<number>();
+  #mirroredBuckets = new Set<number>();
+  #mirrored: unknown[] = [];
   #changed = new Set<IssueId>();
+  #searchDirty = false;
+  #flushedOnce = false;
   #flushScheduled = false;
+  #flushTimer: ReturnType<typeof setTimeout> | null = null;
   #listeners = new Set<ChangeListener>();
   #all: Issue[] | null = null;
   #metaFromServer = false;
@@ -290,13 +300,13 @@ export class IssueStore {
     this.#onConnection(state.isWebSocketConnected, state.connectionRetries);
     const snapshot = await this.#mirror.read();
     if (!snapshot) return;
-    if (snapshot.meta && !this.#metaFromServer) this.#applyMeta(snapshot.meta as Meta, false);
-    if (snapshot.maxSeq !== null && !this.#counterFromServer) this.#applyCounter(snapshot.maxSeq, false);
-    if (snapshot.inbox && !this.#inboxFromServer) this.#applyInbox(snapshot.inbox as InboxEntry[], false);
+    if (snapshot.meta && !this.#metaFromServer) this.#applyMeta((this.#mirrored[0] = snapshot.meta) as Meta, false);
+    if (snapshot.maxSeq !== null && !this.#counterFromServer) this.#applyCounter((this.#mirrored[1] = snapshot.maxSeq) as number, false);
+    if (snapshot.inbox && !this.#inboxFromServer) this.#applyInbox((this.#mirrored[2] = snapshot.inbox) as InboxEntry[], false);
     for (const [bucket, docs] of Object.entries(snapshot.buckets)) {
       const b = Number(bucket);
       // Only buckets the server has not sent anything for yet.
-      if (!this.#liveBuckets.has(b)) this.#ingest(b, docs as IssueDoc[], false);
+      if (!this.#liveBuckets.has(b)) this.#ingest(b, docs as IssueDoc[], 'cache');
     }
     if (this.sync.get().phase === 'empty' && this.issues.size > 0) {
       this.#updateSync({ phase: 'cache' });
@@ -317,6 +327,8 @@ export class IssueStore {
     this.#watches.clear();
     if (this.#syncTimer) clearTimeout(this.#syncTimer);
     this.#syncTimer = null;
+    if (this.#flushTimer) clearTimeout(this.#flushTimer);
+    this.#flushTimer = null;
     if (this.#offlineTimer) clearTimeout(this.#offlineTimer);
     this.#offlineTimer = null;
     void this.#mirror.flush();
@@ -485,29 +497,56 @@ export class IssueStore {
 
   // ---------------------------------------------------------------- Subscriptions
 
+  #dropKey(issue: Issue, id = issue._id) {
+    const key = issue.key.toLowerCase();
+    if (this.#byKey.get(key) === id) this.#byKey.delete(key);
+  }
+
+  #mirrorChanged(slot: number, value: unknown) {
+    if (this.#mirrored[slot] !== undefined && sameValue(this.#mirrored[slot], value)) return false;
+    this.#mirrored[slot] = value;
+    return true;
+  }
+
   #applyMeta(meta: Meta, fromServer: boolean) {
     if (fromServer) this.#metaFromServer = true;
-    const teamsChanged = meta.teams.length !== this.#teams.size || meta.teams.some((t) => this.#teams.get(t._id)?.key !== t.key);
+    const prev = this.#teams;
     this.#teams = new Map(meta.teams.map((t) => [t._id, t]));
+    const renamed = new Set<string>();
+    for (const t of meta.teams) {
+      const old = prev.get(t._id);
+      if (old ? old.key !== t.key : this.#unknownTeams) renamed.add(t._id);
+    }
+    for (const id of prev.keys()) if (!this.#teams.has(id)) renamed.add(id);
+    this.#unknownTeams = false;
     this.#renamedKeys = renamedKeys(meta.teams);
-    if (teamsChanged) {
-      // IDs depend on the team key: re-derive all issues.
-      this.#byKey.clear();
+    if (renamed.size) {
+      const updated: Issue[] = [];
       for (const [id, issue] of this.issues) {
+        if (!renamed.has(issue.teamId)) continue;
+        this.#dropKey(issue, id);
         const next = this.#enrich(issue);
         this.issues.set(id, next);
-        this.#byKey.set(next.key.toLowerCase(), id);
+        updated.push(next);
         this.#changed.add(id);
+        this.#searchDirty = true;
       }
-      this.#scheduleFlush();
+      for (const next of updated) this.#byKey.set(next.key.toLowerCase(), next._id);
+      for (const [id, issue] of this.#pending) {
+        if (renamed.has(issue.teamId)) {
+          this.#pending.set(id, this.#enrich(issue, true));
+          this.#changed.add(id);
+        }
+      }
+      this.#scheduleFlush(true);
     }
     this.meta.set(meta);
     // Not saved yet (null): the server counts in its default zone. A cache from before the setting existed (missing): the device's.
     const zoneChanged = setTimeZone(meta.timeZone === undefined ? null : (meta.timeZone ?? DEFAULT_TIME_ZONE));
-    if (zoneChanged && !teamsChanged && this.issues.size > 0) {
+    if (zoneChanged && this.issues.size > 0) {
       // Labels like "Today" and the overdue marker depend on the day: rebuild them.
       for (const id of this.issues.keys()) this.#changed.add(id);
-      this.#scheduleFlush();
+      this.#scheduleFlush(true);
     }
     // First sign-in: the browser's zone becomes the instance's. `ifUnset` keeps a stale cache or a
     // second device from overwriting a zone the owner has chosen. One attempt per session.
@@ -521,7 +560,7 @@ export class IssueStore {
       this.#publishNames();
     }
     if (fromServer) {
-      this.#mirror.setMeta(meta);
+      if (this.#mirrorChanged(0, meta)) this.#mirror.setMeta(meta);
       this.#watchSprint(meta);
     }
     this.#checkLive();
@@ -530,7 +569,7 @@ export class IssueStore {
   #applyCounter(maxSeq: number, fromServer: boolean) {
     if (fromServer) this.#counterFromServer = true;
     this.maxSeq.set(maxSeq);
-    if (fromServer) this.#mirror.setMaxSeq(maxSeq);
+    if (fromServer && this.#mirrorChanged(1, maxSeq)) this.#mirror.setMaxSeq(maxSeq);
     const wanted = maxSeq < 0 ? 0 : Math.floor(maxSeq / BUCKET_SIZE) + 1;
     // Newest buckets first: most views show new or recently changed issues at the top, so the
     // server's first response already fills the visible area and later buckets append below
@@ -561,7 +600,7 @@ export class IssueStore {
         { bucket },
         (docs) => {
           failures = 0;
-          this.#ingest(bucket, docs as IssueDoc[], true);
+          this.#ingest(bucket, docs as IssueDoc[], 'live');
         },
         () => {
           failed = true;
@@ -593,7 +632,7 @@ export class IssueStore {
         if (done || !head) return;
         done = true;
         if (!this.#counterFromServer) this.#applyCounter(head.maxSeq, true);
-        for (const { bucket, docs } of head.buckets) if (!this.#liveBuckets.has(bucket)) this.#ingest(bucket, docs as IssueDoc[], false);
+        for (const { bucket, docs } of head.buckets) if (!this.#liveBuckets.has(bucket)) this.#ingest(bucket, docs as IssueDoc[], 'head');
         queueMicrotask(() => unsub?.());
       },
       this.#onQueryError,
@@ -640,6 +679,7 @@ export class IssueStore {
   }
 
   #enrich(doc: IssueDoc, pending = false): Issue {
+    if (!this.#teams.has(doc.teamId)) this.#unknownTeams = true;
     // Number 0: not known yet (created as pending or just moved to another team).
     const key = pending || doc.number <= 0 ? `${this.teamKey(doc.teamId)}-…` : `${this.teamKey(doc.teamId)}-${doc.number}`;
     // The document from the server (or the mirror) becomes the issue itself: only `key` is added.
@@ -671,7 +711,7 @@ export class IssueStore {
   #applyInbox(list: InboxEntry[], fromServer: boolean) {
     if (fromServer) {
       this.#inboxFromServer = true;
-      this.#mirror.setInbox(list);
+      if (this.#mirrorChanged(2, list)) this.#mirror.setInbox(list);
     }
     const next = new Map<IssueId, InboxEntry>();
     for (const entry of list) next.set(entry.issueId, entry);
@@ -711,15 +751,25 @@ export class IssueStore {
     if (budgetSlot(before) !== budgetSlot(after)) this.#budgetVersion++;
   }
 
-  #ingest(bucket: number, docs: IssueDoc[], fromServer: boolean) {
+  #ingest(bucket: number, docs: IssueDoc[], source: 'live' | 'cache' | 'head') {
+    const fromServer = source === 'live';
+    const wasLive = this.#liveBuckets.has(bucket);
     const previous = this.#bucketIds.get(bucket);
     const next = new Set<IssueId>();
+    let bucketChanged = false;
     for (const doc of docs) {
       next.add(doc._id);
       const current = this.issues.get(doc._id);
-      if (current && sameIssue(current, doc)) continue;
+      if (current && sameIssue(current, doc)) {
+        if (!previous?.has(doc._id)) bucketChanged = true;
+        continue;
+      }
+      bucketChanged = true;
       const issue = this.#enrich(doc);
-      if (current && current.key !== issue.key) this.#byKey.delete(current.key.toLowerCase());
+      if (current && current.key !== issue.key) this.#dropKey(current, doc._id);
+      if (!current || current.key !== issue.key || current.title !== issue.title || current.teamId !== issue.teamId || !current.deletedAt !== !issue.deletedAt) {
+        this.#searchDirty = true;
+      }
       this.#replaceCount(current, issue);
       this.issues.set(doc._id, issue);
       this.#byKey.set(issue.key.toLowerCase(), doc._id);
@@ -728,8 +778,12 @@ export class IssueStore {
     if (previous) {
       for (const id of previous) {
         if (!next.has(id)) {
+          bucketChanged = true;
           const gone = this.issues.get(id);
-          if (gone) this.#byKey.delete(gone.key.toLowerCase());
+          if (gone) {
+            this.#dropKey(gone, id);
+            if (gone.deletedAt === undefined) this.#searchDirty = true;
+          }
           this.#replaceCount(gone, undefined);
           this.issues.delete(id);
           this.#changed.add(id);
@@ -745,12 +799,21 @@ export class IssueStore {
         this.#changed.add(real);
       }
     }
-    if (fromServer) {
+    if (source === 'cache') {
+      this.#mirroredBuckets.add(bucket);
+    } else if (source === 'head') {
+      if (bucketChanged) this.#mirroredBuckets.delete(bucket);
+    } else {
       this.#liveBuckets.add(bucket);
-      this.#mirror.setBucket(bucket, docs);
+      if (bucketChanged || !this.#mirroredBuckets.has(bucket)) {
+        this.#mirror.setBucket(bucket, docs);
+        this.#mirroredBuckets.add(bucket);
+      }
       this.#checkLive();
     }
-    this.#scheduleFlush();
+    // Coalesce only intermediate initial-sync server buckets after the first paint.
+    const immediate = !fromServer || wasLive || !this.#flushedOnce || this.#pendingWrites > 0 || this.sync.get().phase === 'live';
+    this.#scheduleFlush(immediate);
   }
 
   #checkLive() {
@@ -762,23 +825,46 @@ export class IssueStore {
     if (live >= wanted) {
       this.#updateSync({ phase: 'live' });
       if (typeof performance !== 'undefined') performance.mark('selfbound-synced');
+      this.#scheduleFlush(true);
     }
   }
 
+  #flushNow() {
+    if (this.#changed.size === 0) return;
+    this.#flushedOnce = true;
+    const changed = this.#changed;
+    this.#changed = new Set();
+    this.#all = null;
+    this.version.set(this.version.get() + 1);
+    if (this.#searchDirty) {
+      this.#searchDirty = false;
+      this.searchVersion++;
+    }
+    for (const listener of this.#listeners) listener(changed);
+  }
+
   // All bucket responses of one Convex transition arrive in the same task.
-  // A microtask batches them so lists are recomputed only once.
-  #scheduleFlush() {
-    if (this.#flushScheduled) return;
-    this.#flushScheduled = true;
-    queueMicrotask(() => {
-      this.#flushScheduled = false;
-      if (this.#changed.size === 0) return;
-      const changed = this.#changed;
-      this.#changed = new Set();
-      this.#all = null;
-      this.version.set(this.version.get() + 1);
-      for (const listener of this.#listeners) listener(changed);
-    });
+  // A microtask batches them so lists are recomputed only once; during initial multi-bucket sync
+  // after first paint, intermediate server buckets coalesce on a short timer until live arrives.
+  #scheduleFlush(immediate = true) {
+    if (!this.#changed.size) return;
+    if (immediate) {
+      if (this.#flushTimer) {
+        clearTimeout(this.#flushTimer);
+        this.#flushTimer = null;
+      }
+      if (this.#flushScheduled) return;
+      this.#flushScheduled = true;
+      queueMicrotask(() => {
+        this.#flushScheduled = false;
+        this.#flushNow();
+      });
+    } else if (!this.#flushScheduled && !this.#flushTimer) {
+      this.#flushTimer = setTimeout(() => {
+        this.#flushTimer = null;
+        this.#flushNow();
+      }, LOAD_COALESCE_MS);
+    }
   }
 
   // ---------------------------------------------------------------- Sync indicator
@@ -822,6 +908,7 @@ export class IssueStore {
   #trackPending(delta: number) {
     if (this.#pendingWrites === 0 && delta > 0) this.#pendingSince = typeof performance !== 'undefined' ? performance.now() : Date.now();
     this.#pendingWrites += delta;
+    if (delta > 0 && this.#flushTimer) this.#scheduleFlush(true);
     this.#updateSync({});
     if (this.#pendingWrites > 0 && !this.#syncTimer) {
       this.#syncTimer = setTimeout(() => {
@@ -1148,6 +1235,14 @@ export class IssueStore {
     );
   }
 
+  #optimisticDetail(id: IssueId, fn: (detail: DetailDoc) => DetailDoc | null) {
+    return (store: OptimisticLocalStore) => {
+      const detail = store.getQuery(api.issues.detail, { id }) as DetailDoc | null | undefined;
+      const next = detail ? fn(detail) : null;
+      if (next) store.setQuery(api.issues.detail, { id }, next as never);
+    };
+  }
+
   addRelation(fromId: IssueId, toId: IssueId, type: RelationType, markDuplicate = false) {
     const now = Date.now();
     const other = this.issues.get(toId);
@@ -1157,15 +1252,14 @@ export class IssueStore {
         { fromId, toId, type, ...(markDuplicate ? { markDuplicate } : {}) },
         {
           optimisticUpdate: (store) => {
-            const detail = store.getQuery(api.issues.detail, { id: fromId });
-            if (detail && other) {
-              store.setQuery(api.issues.detail, { id: fromId }, {
+            if (other) {
+              this.#optimisticDetail(fromId, (detail) => ({
                 ...detail,
                 relations: [
                   ...detail.relations,
                   { id: `pending-rel` as never, type, direction: 'out' as const, createdAt: now, other: { id: other._id, identifier: other.key, title: other.title, status: other.status, teamId: other.teamId, deleted: false } },
                 ],
-              });
+              }))(store);
             }
             if (markDuplicate) this.#optimisticBuckets([fromId], (doc) => applyPatch(doc, { status: 'duplicate' }, now, workflowsOf(this.meta.get())))(store);
           },
@@ -1179,12 +1273,7 @@ export class IssueStore {
       this.client.mutation(
         api.relations.remove,
         { relationId: relationId as never },
-        {
-          optimisticUpdate: (store) => {
-            const detail = store.getQuery(api.issues.detail, { id: issueId });
-            if (detail) store.setQuery(api.issues.detail, { id: issueId }, { ...detail, relations: detail.relations.filter((r) => r.id !== relationId) });
-          },
-        },
+        { optimisticUpdate: this.#optimisticDetail(issueId, (d) => ({ ...d, relations: d.relations.filter((r) => r.id !== relationId) })) },
       ),
     );
   }
@@ -1200,12 +1289,9 @@ export class IssueStore {
         api.issues.setDescription,
         { id: target, markdown, baseVersion },
         {
-          optimisticUpdate: (store) => {
-            const detail = store.getQuery(api.issues.detail, { id: target });
-            if (detail && detail.body.version === baseVersion) {
-              store.setQuery(api.issues.detail, { id: target }, { ...detail, body: { ...detail.body, markdown, version: baseVersion + 1, updatedAt: now, updatedBy: { kind: OWNER_KIND } } });
-            }
-          },
+          optimisticUpdate: this.#optimisticDetail(target, (d) =>
+            d.body.version === baseVersion ? { ...d, body: { ...d.body, markdown, version: baseVersion + 1, updatedAt: now, updatedBy: { kind: OWNER_KIND } } } : null,
+          ),
         },
       ),
     );
@@ -1219,12 +1305,10 @@ export class IssueStore {
         api.comments.add,
         { issueId: target, body },
         {
-          optimisticUpdate: (store) => {
-            const detail = store.getQuery(api.issues.detail, { id: target });
-            if (!detail) return;
-            const comment = { _id: `pending-${now}`, _creationTime: now, issueId: target, body, author: { kind: OWNER_KIND }, createdAt: now, pending: true };
-            store.setQuery(api.issues.detail, { id: target }, { ...detail, comments: [...detail.comments, comment as never] });
-          },
+          optimisticUpdate: this.#optimisticDetail(target, (d) => ({
+            ...d,
+            comments: [...d.comments, { _id: `pending-${now}`, _creationTime: now, issueId: target, body, author: { kind: OWNER_KIND }, createdAt: now, pending: true } as never],
+          })),
         },
       ),
     );
@@ -1236,12 +1320,7 @@ export class IssueStore {
       this.client.mutation(
         api.comments.edit,
         { commentId: commentId as never, body },
-        {
-          optimisticUpdate: (store) => {
-            const detail = store.getQuery(api.issues.detail, { id: issueId });
-            if (detail) store.setQuery(api.issues.detail, { id: issueId }, { ...detail, comments: detail.comments.map((c) => (c._id === commentId ? { ...c, body, editedAt: now } : c)) });
-          },
-        },
+        { optimisticUpdate: this.#optimisticDetail(issueId, (d) => ({ ...d, comments: d.comments.map((c) => (c._id === commentId ? { ...c, body, editedAt: now } : c)) })) },
       ),
     );
   }
@@ -1251,12 +1330,7 @@ export class IssueStore {
       this.client.mutation(
         api.comments.remove,
         { commentId: commentId as never },
-        {
-          optimisticUpdate: (store) => {
-            const detail = store.getQuery(api.issues.detail, { id: issueId });
-            if (detail) store.setQuery(api.issues.detail, { id: issueId }, { ...detail, comments: detail.comments.filter((c) => c._id !== commentId) });
-          },
-        },
+        { optimisticUpdate: this.#optimisticDetail(issueId, (d) => ({ ...d, comments: d.comments.filter((c) => c._id !== commentId) })) },
       ),
     );
   }
@@ -1394,6 +1468,8 @@ export class IssueStore {
   }
 
   clearCache() {
+    this.#mirroredBuckets.clear();
+    this.#mirrored = [];
     return this.#mirror.clear();
   }
 }

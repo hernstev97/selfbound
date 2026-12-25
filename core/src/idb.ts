@@ -140,8 +140,12 @@ export class Mirror {
     }
     const idle = globalThis.requestIdleCallback ?? ((cb: () => void) => setTimeout(cb, 0));
     while (this.#dirtyBuckets.size > 0) {
-      const batch = [...this.#dirtyBuckets].slice(0, chunk);
-      for (const [bucket] of batch) this.#dirtyBuckets.delete(bucket);
+      const batch: [number, unknown[]][] = [];
+      for (const entry of this.#dirtyBuckets) {
+        batch.push(entry);
+        this.#dirtyBuckets.delete(entry[0]);
+        if (batch.length >= chunk) break;
+      }
       await this.#write(db, batch, null);
       if (this.#dirtyBuckets.size > 0 && chunk !== Infinity) await new Promise<void>((resolve) => idle(() => resolve(), { timeout: 2000 }));
     }

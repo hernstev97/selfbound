@@ -269,7 +269,22 @@ export class ListController {
   onTheme() {
     this.#badges.clear();
     this.rows.refreshAll();
-    this.recompute();
+    if (this.idle) return;
+    this.header.set(this.#computeHeader());
+    if (!this.#groupStarts.length || this.board.get()) return;
+    const cur = this.list.get();
+    let rows = cur.rows;
+    for (const i of this.#groupStarts) {
+      const row = rows[i];
+      if (row?.kind !== 'group') continue;
+      const g = row.group;
+      const team = g.team && this.teamBadge(g.team.id);
+      const parent = g.parent?.team ? { ...g.parent, team: this.teamBadge(g.parent.team.id) } : g.parent;
+      if (team?.logo === g.team?.logo && parent?.team?.logo === g.parent?.team?.logo) continue;
+      if (rows === cur.rows) rows = rows.slice();
+      rows[i] = { ...row, group: { ...g, team, parent } };
+    }
+    if (rows !== cur.rows) this.list.set({ ...cur, rows });
   }
 
   onIssues(ids: ReadonlySet<IssueId>) {
@@ -512,8 +527,11 @@ export class ListController {
 
   /** Collapse or expand a column (done and canceled are collapsed by default). */
   toggleColumn(key: string) {
-    const column = this.board.get()?.columns.find((c) => c.key === key);
-    if (!column) return;
+    const board = this.board.get();
+    if (!board) return;
+    const idx = board.columns.findIndex((c) => c.key === key);
+    if (idx < 0) return;
+    const column = board.columns[idx];
     const route = this.view.get().route;
     const set = this.#collapsedFor(route);
     const closed = column.type === 'completed' || column.type === 'canceled';
@@ -521,7 +539,23 @@ export class ListController {
     if (set.has(mark)) set.delete(mark);
     else set.add(mark);
     writeJson(`selfbound:collapsed:${viewKey(route)}`, [...set]);
-    this.recompute();
+    const columns = board.columns.map((c, i) => (i === idx ? { ...c, collapsed: !c.collapsed } : c));
+    this.rows.prune();
+    this.board.set({ ...board, columns });
+    if (column.ids.length) {
+      this.#order = [];
+      this.#orderIndex.clear();
+      this.#rowIndex.clear();
+      for (const c of columns) {
+        if (c.collapsed) continue;
+        for (const id of c.ids) {
+          this.#orderIndex.set(id, this.#order.length);
+          this.#rowIndex.set(id, this.#order.length);
+          this.#order.push(id);
+        }
+      }
+    }
+    this.#fixFocus();
   }
 
   registerColumnScroller(key: string, scroller: ColumnScroller | null) {
@@ -663,7 +697,9 @@ export class ListController {
   #fixFocus() {
     const focus = this.#focus;
     const listPage = this.app.nav.page.get().name === 'view';
-    if (focus && !this.#rowIndex.has(focus)) {
+    const board = this.board.get();
+    const pos = focus && board ? this.#boardPos.get(focus) : undefined;
+    if (focus && (board ? !pos || board.columns[pos.col].collapsed : !this.#rowIndex.has(focus))) {
       const issue = this.app.store.get(focus);
       if (issue && this.#ownChanges.has(focus) && listPage && !this.#visibleSet.has(focus)) {
         this.app.edit.toastForLast(t('{key} is no longer in this view', { key: issue.key }));
@@ -757,11 +793,15 @@ export class ListController {
     if (this.#focus) this.#refreshFlags(this.#focus);
   }
 
-  /** Update focus/selection of a row, keep the rest of the row state. */
-  #refreshFlags(id: IssueId) {
+  #flags(id: IssueId, current: RowState | null): RowState | null {
     const focused = this.#focus === id && this.app.list === this;
     const selected = this.#selection.has(id);
-    this.rows.refresh(id, (current) => (current && (current.focused !== focused || current.selected !== selected) ? { ...current, focused, selected } : current));
+    return current && (current.focused !== focused || current.selected !== selected) ? { ...current, focused, selected } : current;
+  }
+
+  /** Update focus/selection of a row, keep the rest of the row state. */
+  #refreshFlags(id: IssueId) {
+    this.rows.refresh(id, (c) => this.#flags(id, c));
   }
 
   #decision(id: IssueId): RowState['decision'] {
@@ -888,10 +928,14 @@ export class ListController {
     this.view.set({ ...view, display });
     writeJson(`selfbound:display:${viewKey(view.route)}`, display);
     if (patch.props !== undefined || patch.layout !== undefined) this.rows.refreshAll();
-    this.recompute();
-    this.#syncUrl();
-    // Changing grouping/ordering keeps the focused issue in view.
-    queueMicrotask(() => this.revealFocus());
+    if (Object.keys(patch).some((k) => k !== 'props')) {
+      this.recompute();
+      this.#syncUrl();
+      // Changing grouping/ordering keeps the focused issue in view.
+      queueMicrotask(() => this.revealFocus());
+    } else {
+      this.header.set(this.#computeHeader());
+    }
   }
 
   resetDisplay() {
@@ -1120,9 +1164,8 @@ export class ListController {
 
   #setSelection(next: Set<IssueId>, keepRange = false) {
     if (!keepRange) this.#rangeBase = null;
-    const changed = new Set([...this.#selection, ...next].filter((id) => this.#selection.has(id) !== next.has(id)));
     this.#selection = next;
-    for (const id of changed) this.#refreshFlags(id);
+    this.rows.refreshAll((id, c) => this.#flags(id, c));
     this.selectionCount.set(next.size);
   }
 
@@ -1130,14 +1173,19 @@ export class ListController {
     this.#setSelection(new Set(ids.filter((id) => this.#visibleSet.has(id))));
   }
 
+  #markSelected(id: IssueId, on: boolean) {
+    if (this.#selection.has(id) === on) return;
+    this.#selection[on ? 'add' : 'delete'](id);
+    this.#refreshFlags(id);
+  }
+
   toggleSelect(id = this.#focus) {
     if (!id) return;
-    const next = new Set(this.#selection);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+    this.#rangeBase = null;
     this.#anchor = id;
-    this.#anchorOn = next.has(id);
-    this.#setSelection(next);
+    this.#anchorOn = !this.#selection.has(id);
+    this.#markSelected(id, this.#anchorOn);
+    this.selectionCount.set(this.#selection.size);
   }
 
   /**
@@ -1154,20 +1202,17 @@ export class ListController {
     const base = (this.#rangeBase ??= new Set(this.#selection));
     const on = this.#anchorOn;
     const next = new Set(base);
-    for (const rangeId of this.#order.slice(Math.min(from, to), Math.max(from, to) + 1)) {
-      if (on) next.add(rangeId);
-      else next.delete(rangeId);
-    }
+    for (let i = Math.min(from, to), end = Math.max(from, to); i <= end; i++) next[on ? 'add' : 'delete'](this.#order[i]);
     this.#setSelection(next, true);
   }
 
   extendSelection(delta: number) {
     if (!this.#focus) return;
-    const next = new Set(this.#selection);
-    next.add(this.#focus);
+    this.#rangeBase = null;
+    this.#markSelected(this.#focus, true);
     this.moveFocus(delta);
-    if (this.#focus) next.add(this.#focus);
-    this.#setSelection(next);
+    if (this.#focus) this.#markSelected(this.#focus, true);
+    this.selectionCount.set(this.#selection.size);
   }
 
   selectAll() {
@@ -1176,7 +1221,8 @@ export class ListController {
 
   clearSelection() {
     this.#anchor = null;
-    this.#setSelection(new Set());
+    if (this.#selection.size) this.#setSelection(new Set());
+    else this.#rangeBase = null;
   }
 
   /** Click on a row: Shift selects a range, Ctrl/⌘ toggles, otherwise open. */
@@ -1186,8 +1232,8 @@ export class ListController {
       const from = this.#orderIndex.get(this.#anchor ?? this.#focus ?? id) ?? -1;
       const to = this.#orderIndex.get(id) ?? -1;
       if (from >= 0 && to >= 0) {
-        const [a, b] = from < to ? [from, to] : [to, from];
-        this.#setSelection(new Set([...this.#selection, ...this.#order.slice(a, b + 1)]));
+        for (let i = Math.min(from, to), end = Math.max(from, to); i <= end; i++) this.#selection.add(this.#order[i]);
+        this.#setSelection(this.#selection);
       }
       return this.#setFocus(id, false);
     }
