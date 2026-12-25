@@ -11,7 +11,7 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, lstatSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -81,7 +81,8 @@ export function convexEnv() {
 export function runConvex(args, options = {}) {
   assertLocalDeployment();
   const before = hashOf(tokenFile);
-  const child = spawn(join(backendDir, 'node_modules', '.bin', 'convex'), args, {
+  const convexBin = realpathSync(join(backendDir, 'node_modules', '.bin', 'convex'));
+  const child = spawn(convexBin, args, {
     cwd: backendDir,
     env: convexEnv(),
     stdio: options.stdio ?? 'inherit',
