@@ -6,7 +6,6 @@
   "vercelScope": "your-vercel-team",
   "mcpHosts": [],
   "redirectHosts": [],
-  "branchPrefix": "your-github-login",
-  "siteUrl": "https://example.com",
-  "siteVercelProject": "selfbound-landing"
+  "branchPrefix": "",
+  "sourceUrl": ""
 }

@@ -7,4 +7,5 @@ export const DOCS = {
   githubLinks: `${DOCS_URL}/integrations/github/#how-pull-requests-are-linked`,
   connectors: `${DOCS_URL}/agents/connect/#turn-on-connectors`,
   push: `${DOCS_URL}/using/notifications/#for-self-hosters`,
+  export: `${DOCS_URL}/integrations/export/#automate-the-export`,
 };

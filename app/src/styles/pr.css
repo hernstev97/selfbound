@@ -86,7 +86,7 @@
   font-variant-numeric: tabular-nums;
 }
 .pill.pr-conflict {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .pr-row-actions {
   display: flex;
@@ -232,7 +232,7 @@
 .pr-state.is-conflict {
   --pr-c: var(--danger);
   background: color-mix(in oklch, var(--danger) 16%, transparent);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .pr-person {
   display: inline-flex;
@@ -265,11 +265,11 @@
   color: var(--text);
 }
 .pr-files .add {
-  color: var(--status-review);
+  color: var(--success-text);
   font-variant-numeric: tabular-nums;
 }
 .pr-files .del {
-  color: var(--danger);
+  color: var(--danger-text);
   font-variant-numeric: tabular-nums;
 }
 .pr-label {
@@ -530,10 +530,10 @@
   box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 .pr-item.review-approved .review-verb {
-  color: var(--status-review);
+  color: var(--success-text);
 }
 .pr-item.review-changes_requested .review-verb {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .pr-item-body {
   margin: 6px 0 0 26px;

@@ -138,6 +138,8 @@ export interface StoreOptions {
   hooks?: DebugHooks | null;
   /** How many detail subscriptions without listeners stay in memory */
   detailCache?: number;
+  /** Called when a core subscription fails with `access_denied` (valid token, not in SELFBOUND_OWNER_IDS). */
+  onAccessDenied?: () => void;
 }
 
 export interface SearchHit {
@@ -151,6 +153,15 @@ export interface SearchHit {
 }
 
 let tempSeq = 0;
+const SESSION_MAP_MAX = 250;
+
+function capMap<K, V>(map: Map<K, V>, max = SESSION_MAP_MAX) {
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 interface TeamCounts {
   todo: number;
@@ -185,6 +196,11 @@ export class IssueStore {
   #inReview = new Map<string, number>();
   /** Per team: unstarted, started, and per sprint its issues (without canceled ones) and how many are done */
   #teamCounts = new Map<string, TeamCounts>();
+  /** Per team: open urgent/high counts (trash excluded, snoozed included), maintained O(1) in #count */
+  #priorityCounts = new Map<string, { urgent: number; high: number }>();
+  #budgetVersion = 0;
+  /** Per project: open (non-done, non-canceled) and done counts (trash excluded) */
+  #projectCounts = new Map<string, { open: number; done: number }>();
   /** Sub-issues per parent (confirmed issues only; childrenOf adds pending ones) */
   #children = new Map<IssueId, Set<IssueId>>();
   #byKey = new Map<string, IssueId>();
@@ -208,6 +224,7 @@ export class IssueStore {
   #details = new Map<IssueId, DetailEntry>();
   #detailCache: number;
   #hooks: DebugHooks | null;
+  #onAccessDenied: (() => void) | null;
   #sprintSub: { sprintId: string; unsub: () => void } | null = null;
   #agentsSub: (() => void) | null = null;
   #agentNames: ReadonlyMap<string, string> = new Map();
@@ -228,20 +245,41 @@ export class IssueStore {
     this.#mirror = new Mirror(options.cacheName);
     this.#hooks = options.hooks ?? null;
     this.#detailCache = options.detailCache ?? 16;
+    this.#onAccessDenied = options.onAccessDenied ?? null;
   }
+
+  #onQueryError = (error: Error) => {
+    const code = (error as { data?: { code?: string } }).data?.code;
+    if (code === 'access_denied') this.#onAccessDenied?.();
+  };
 
   async start() {
     if (typeof performance !== 'undefined') performance.mark('selfbound-boot');
     this.#unsubs.push(
-      this.client.onUpdate(api.meta.get, {}, (meta) => {
-        if (meta) this.#applyMeta(meta as Meta, true);
-      }),
-      this.client.onUpdate(api.meta.counter, {}, (counter) => {
-        if (counter) this.#applyCounter(counter.maxSeq, true);
-      }),
-      this.client.onUpdate(api.inbox.list, {}, (list) => {
-        if (list) this.#applyInbox(list as InboxEntry[], true);
-      }),
+      this.client.onUpdate(
+        api.meta.get,
+        {},
+        (meta) => {
+          if (meta) this.#applyMeta(meta as Meta, true);
+        },
+        this.#onQueryError,
+      ),
+      this.client.onUpdate(
+        api.meta.counter,
+        {},
+        (counter) => {
+          if (counter) this.#applyCounter(counter.maxSeq, true);
+        },
+        this.#onQueryError,
+      ),
+      this.client.onUpdate(
+        api.inbox.list,
+        {},
+        (list) => {
+          if (list) this.#applyInbox(list as InboxEntry[], true);
+        },
+        this.#onQueryError,
+      ),
       // Newest bucket right with the first response (instead of after meta.counter): the list is
       // ready one round trip earlier. Only once; the bucket subscriptions take over afterwards.
       this.#watchHead(),
@@ -270,11 +308,15 @@ export class IssueStore {
     for (const unsub of this.#unsubs) unsub();
     for (const unsub of this.#bucketSubs.values()) unsub();
     for (const entry of this.#details.values()) entry.unsub();
+    for (const entry of this.#watches.values()) entry.unsub();
     this.#sprintSub?.unsub();
     this.#agentsSub?.();
     this.#unsubs = [];
     this.#bucketSubs.clear();
     this.#details.clear();
+    this.#watches.clear();
+    if (this.#syncTimer) clearTimeout(this.#syncTimer);
+    this.#syncTimer = null;
     if (this.#offlineTimer) clearTimeout(this.#offlineTimer);
     this.#offlineTimer = null;
     void this.#mirror.flush();
@@ -354,6 +396,21 @@ export class IssueStore {
     return { todo: c?.todo ?? 0, started: c?.started ?? 0, sprintIssues: s?.issues ?? 0, sprintDone: s?.done ?? 0 };
   }
 
+  /** Monotonic version bumped only when a team's open Urgent/High count changes. */
+  get budgetVersion() {
+    return this.#budgetVersion;
+  }
+
+  /** Open Urgent/High counts per team (trash excluded, snoozed included), maintained incrementally. */
+  priorityCounts(): ReadonlyMap<string, { urgent: number; high: number }> {
+    return this.#priorityCounts;
+  }
+
+  /** Open/done issue counts for a project (trash excluded), maintained incrementally. */
+  projectCounts(projectId: string): { open: number; done: number } {
+    return this.#projectCounts.get(projectId) ?? { open: 0, done: 0 };
+  }
+
   /** Sub-issues of an issue (including deleted and pending ones), without scanning all issues. */
   childrenOf(id: IssueId): Issue[] {
     const out: Issue[] = [];
@@ -393,6 +450,21 @@ export class IssueStore {
     }
     // By status type, not by name: every team has its own statuses.
     const type = TYPE_OF_STATUS[issue.status];
+    const open = type !== 'completed' && type !== 'canceled';
+    if (open && (issue.priority === 1 || issue.priority === 2)) {
+      let b = this.#priorityCounts.get(issue.teamId);
+      if (!b) this.#priorityCounts.set(issue.teamId, (b = { urgent: 0, high: 0 }));
+      if (issue.priority === 1) b.urgent += sign;
+      else b.high += sign;
+      if (b.urgent === 0 && b.high === 0) this.#priorityCounts.delete(issue.teamId);
+    }
+    if (issue.projectId && type !== 'canceled') {
+      let p = this.#projectCounts.get(issue.projectId);
+      if (!p) this.#projectCounts.set(issue.projectId, (p = { open: 0, done: 0 }));
+      if (type === 'completed') p.done += sign;
+      else p.open += sign;
+      if (p.open === 0 && p.done === 0) this.#projectCounts.delete(issue.projectId);
+    }
     let team = this.#teamCounts.get(issue.teamId);
     if (!team) this.#teamCounts.set(issue.teamId, (team = { todo: 0, started: 0, sprints: new Map() }));
     if (!snoozed && type === 'unstarted') team.todo += sign;
@@ -514,13 +586,18 @@ export class IssueStore {
   #watchHead(): () => void {
     let unsub: (() => void) | null = null;
     let done = false;
-    unsub = this.client.onUpdate(api.issues.head, {}, (head) => {
-      if (done || !head) return;
-      done = true;
-      if (!this.#counterFromServer) this.#applyCounter(head.maxSeq, true);
-      for (const { bucket, docs } of head.buckets) if (!this.#liveBuckets.has(bucket)) this.#ingest(bucket, docs as IssueDoc[], false);
-      queueMicrotask(() => unsub?.());
-    });
+    unsub = this.client.onUpdate(
+      api.issues.head,
+      {},
+      (head) => {
+        if (done || !head) return;
+        done = true;
+        if (!this.#counterFromServer) this.#applyCounter(head.maxSeq, true);
+        for (const { bucket, docs } of head.buckets) if (!this.#liveBuckets.has(bucket)) this.#ingest(bucket, docs as IssueDoc[], false);
+        queueMicrotask(() => unsub?.());
+      },
+      this.#onQueryError,
+    );
     return () => unsub?.();
   }
 
@@ -603,8 +680,12 @@ export class IssueStore {
     for (const [id, entry] of this.#entries) {
       if (!next.has(id)) {
         touched.add(id);
-        if (fromServer) this.#entryGone.set(id, now);
+        if (fromServer) {
+          this.#entryGone.set(id, now);
+          capMap(this.#entryGone);
+        }
         this.#removed.set(id, entry);
+        capMap(this.#removed);
       }
     }
     for (const [id, entry] of next) {
@@ -617,12 +698,17 @@ export class IssueStore {
       const current = this.issues.get(id);
       if (!current) continue;
       const issue = this.#enrich(current);
-      this.#count(current, -1);
-      this.#count(issue, 1);
+      this.#replaceCount(current, issue);
       this.issues.set(id, issue);
       this.#changed.add(id);
     }
     this.#scheduleFlush();
+  }
+
+  #replaceCount(before: Issue | undefined, after: Issue | undefined) {
+    this.#count(before, -1);
+    this.#count(after, 1);
+    if (budgetSlot(before) !== budgetSlot(after)) this.#budgetVersion++;
   }
 
   #ingest(bucket: number, docs: IssueDoc[], fromServer: boolean) {
@@ -634,8 +720,7 @@ export class IssueStore {
       if (current && sameIssue(current, doc)) continue;
       const issue = this.#enrich(doc);
       if (current && current.key !== issue.key) this.#byKey.delete(current.key.toLowerCase());
-      this.#count(current, -1);
-      this.#count(issue, 1);
+      this.#replaceCount(current, issue);
       this.issues.set(doc._id, issue);
       this.#byKey.set(issue.key.toLowerCase(), doc._id);
       this.#changed.add(doc._id);
@@ -645,7 +730,7 @@ export class IssueStore {
         if (!next.has(id)) {
           const gone = this.issues.get(id);
           if (gone) this.#byKey.delete(gone.key.toLowerCase());
-          this.#count(gone, -1);
+          this.#replaceCount(gone, undefined);
           this.issues.delete(id);
           this.#changed.add(id);
         }
@@ -898,6 +983,7 @@ export class IssueStore {
     const done = this.#save(items.length, () => this.client.mutation(api.issues.create, { issues: items })).then(
       (result) => {
         result.issues.forEach((created, i) => this.#resolved.set(temps[i], created.id));
+        capMap(this.#resolved);
         // Bucket already there? Then swap right away, otherwise on the next bucket update.
         for (const tmp of temps) {
           const real = this.#resolved.get(tmp)!;
@@ -920,7 +1006,10 @@ export class IssueStore {
     );
     for (const [i, tmp] of temps.entries()) {
       const waiting = done.then((ids) => ids[i]);
-      waiting.catch(() => {});
+      const clear = () => {
+        if (this.#waiting.get(tmp) === waiting) this.#waiting.delete(tmp);
+      };
+      waiting.then(clear, clear);
       this.#waiting.set(tmp, waiting);
     }
     return { temps, done };
@@ -930,17 +1019,16 @@ export class IssueStore {
   #arrival(id: IssueId): Promise<void> {
     if (this.issues.has(id)) return Promise.resolve();
     return new Promise((resolve) => {
+      const finish = () => {
+        stop();
+        clearTimeout(timer);
+        resolve();
+      };
       const stop = this.onChange(() => {
-        if (this.issues.has(id)) {
-          stop();
-          resolve();
-        }
+        if (this.issues.has(id)) finish();
       });
       // Safety stop: give up waiting after 10 s (the server has confirmed).
-      setTimeout(() => {
-        stop();
-        resolve();
-      }, 10_000);
+      const timer = setTimeout(finish, 10_000);
     });
   }
 
@@ -1361,6 +1449,15 @@ export function rankBetweenLocal(lo?: string, hi?: string): string {
 /** Name of a Convex function (for subscription keys). */
 function getName(fn: unknown): string {
   return String((fn as Record<symbol, unknown>)[Symbol.for('functionName')] ?? fn);
+}
+
+/** Open Urgent/High bucket key for priority-limit version tracking (empty if the issue doesn't count). */
+function budgetSlot(issue: Issue | undefined): string {
+  if (!issue || issue.deletedAt !== undefined) return '';
+  if (issue.priority !== 1 && issue.priority !== 2) return '';
+  const type = TYPE_OF_STATUS[issue.status];
+  if (type === 'completed' || type === 'canceled') return '';
+  return `${issue.teamId}:${issue.priority}`;
 }
 
 export type { CommentDoc };

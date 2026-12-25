@@ -53,6 +53,11 @@ export class KeyController {
         const index = palette.kind === 'status' ? Number(combo) - 1 : palette.items.findIndex((i) => i.id === `p:${combo}`);
         if (index >= 0 && index < palette.items.length) return consume(e, () => app.palette.choose(index));
       }
+      // Buffer typing while the palette input is not mounted/focused yet (lazy overlays chunk loading).
+      if (!isEditable(e.target)) {
+        if (combo === 'backspace' && palette.query.length > 0) return consume(e, () => app.palette.setQuery(palette.query.slice(0, -1)));
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) return consume(e, () => app.palette.setQuery(palette.query + e.key));
+      }
       return;
     }
 
@@ -88,6 +93,11 @@ export class KeyController {
       if (combo === 'escape') return consume(e, () => app.decisions.closeCreate());
       return;
     }
+
+    // Any other open modal dialog (image viewer, roadmap export, settings dialogs) owns the keyboard.
+    // Check ancestors for `inert` too: Svelte `out:leave` marks the outer overlay inert immediately
+    // while the inner `[aria-modal="true"]` fades out, so shortcuts must resume right away.
+    if (typeof document !== 'undefined' && hasActiveModal()) return;
 
     if (isEditable(e.target)) {
       const el = e.target as HTMLElement;
@@ -174,6 +184,13 @@ export class KeyController {
     const focus = list.focusId();
     if (list.order().length) list.focus(focus && list.isVisible(focus) ? focus : list.order()[0], true);
   }
+}
+
+function hasActiveModal(): boolean {
+  for (const el of document.querySelectorAll('[aria-modal="true"]')) {
+    if (!el.closest('[inert]')) return true;
+  }
+  return false;
 }
 
 function consume(e: KeyboardEvent, run: () => void) {

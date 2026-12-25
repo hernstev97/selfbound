@@ -1,6 +1,7 @@
 // German UI strings of core (English text → German). See core/src/i18n.ts.
 // One group per source file; keep entries under the comment of the file that uses them.
-import { ctx, type Dictionary } from '../i18n.ts';
+import type { Dictionary } from '../i18n.ts';
+import { ctx } from './ctx.ts';
 
 export default {
   // format.ts
@@ -219,6 +220,12 @@ export default {
   'Go to: Trash': 'Gehe zu: Papierkorb',
   'Go to: Drafts': 'Gehe zu: Entwürfe',
   'Settings: Teams and logos': 'Einstellungen: Teams und Logos',
+  'Settings: Appearance': 'Einstellungen: Darstellung',
+  'Settings: Notifications': 'Einstellungen: Benachrichtigungen',
+  'Settings: Projects': 'Einstellungen: Projekte',
+  'Settings: Priorities': 'Einstellungen: Prioritäten',
+  'Settings: Models': 'Einstellungen: Modelle',
+  'Settings: GitHub': 'Einstellungen: GitHub',
   'Settings: Labels': 'Einstellungen: Labels',
   'Settings: Agents': 'Einstellungen: Agenten',
   'Settings: Profile': 'Einstellungen: Profil',

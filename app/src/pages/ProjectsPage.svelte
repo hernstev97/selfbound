@@ -43,15 +43,7 @@
     void versionSlice.current;
     const meta = metaSlice.current;
     if (!meta || !team) return [];
-    const counts = new Map<string, { open: number; done: number }>();
-    for (const issue of app.store.all()) {
-      if (!issue.projectId || issue.deletedAt !== undefined || issue.teamId !== team._id) continue;
-      const c = counts.get(issue.projectId) ?? { open: 0, done: 0 };
-      if (issue.status === 'done') c.done++;
-      else if (issue.status !== 'canceled' && issue.status !== 'duplicate') c.open++;
-      counts.set(issue.projectId, c);
-    }
-    return meta.projects.filter((p) => p.teamId === team._id).map((p) => ({ ...p, counts: counts.get(p._id) ?? { open: 0, done: 0 } }));
+    return meta.projects.filter((p) => p.teamId === team._id).map((p) => ({ ...p, counts: app.store.projectCounts(p._id) }));
   });
 </script>
 
@@ -68,7 +60,7 @@
       <div class="empty">
         <div class="empty-icon"><span class="icon">{@html ICON.projects}</span></div>
         <div class="empty-text">{team ? t('{team} has no projects yet. Create projects in the settings.', { team: team.name }) : t('This team has no projects yet. Create projects in the settings.')}</div>
-        <button class="btn" onclick={() => app.nav.goView({ kind: 'active', team: teamKey })}>{t('Go to issues')}</button>
+        <button class="btn primary" onclick={() => app.nav.go({ name: 'settings', section: 'projects' })}>{t('Create projects')}</button>
       </div>
     {:else}
       <div class="card-list">

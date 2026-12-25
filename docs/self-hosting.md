@@ -68,7 +68,9 @@ development instances are meant for testing and show a development badge.
    ```
 3. Copy `deploy/instance.example.json` to `deploy/instance.json` (or `~/.config/selfbound/instance.json`) and fill in `convexDeployment`, `appUrl`,
    `clerkPublishableKey`, and for Vercel `vercelProject` and `vercelScope`. Leave `mcpHosts` and
-   `redirectHosts` empty unless you need them ([operations.md](operations.md#instance-settings)).
+   `redirectHosts` empty unless you need them; `branchPrefix` (optional prefix for suggested Git branch names)
+   and `sourceUrl` (optional link to your fork's source for AGPL-3.0 § 13) can also stay empty
+   ([operations.md](operations.md#instance-settings)).
 
 ### Environment variables
 
@@ -142,26 +144,31 @@ VITE_CONVEX_URL=https://happy-otter-123.convex.cloud \
 VITE_CONVEX_SITE_URL=https://happy-otter-123.convex.site \
 VITE_CLERK_PUBLISHABLE_KEY=pk_live_… \
 SELFBOUND_PUBLIC_URL=https://selfbound.example.com \
+VITE_DEV_TOKEN= \
+VITE_SELFBOUND_TEST= \
 pnpm --filter @selfbound/app build
 mv app/dist/index.html app/dist/app.html
 ```
 
-Make sure `app/.env.local` (written by `pnpm dev`) does not leak a `VITE_DEV_TOKEN` into the build: set
-`VITE_DEV_TOKEN=` (empty) in the build command or delete the file. Upload `app/dist/` and reproduce the
-rules from `deploy/vercel.base.json`:
+Make sure `app/.env.local` (written by `pnpm dev`) does not leak a `VITE_DEV_TOKEN` or `VITE_SELFBOUND_TEST`
+into the build: keep both empty in the build command or delete the file. If you run a modified fork, also
+pass `SELFBOUND_SOURCE_URL=https://…` pointing to your source (AGPL-3.0 § 13). Upload `app/dist/` and
+reproduce the rules from `deploy/vercel.base.json`:
 
 1. `/` **without** the cookie `selfbound_signed_in` (nor the older `xlr8_signed_in`) → serve `/welcome.html` (the sign-in page). The app sets the
    cookie after sign-in and removes it on sign-out; it only selects the page and is not a credential.
 2. `/sign-in` → serve `/welcome.html` (the same page: the embedded Clerk form).
-3. Every other path except `/assets/…` → serve `/app.html` (single-page app fallback; deep links such as
-   `/issue/ACME-106` must work).
-4. Optional: a custom MCP host proxied to `https://happy-otter-123.convex.site/<path>`
+3. Existing static files in `app/dist/` (`/assets/*`, `/sw.js`, `/version.json`, `/site.webmanifest`,
+   `/third-party-notices.txt`, `/favicon.*`, `/icon-*.png`, `/brand/*`) → serve as-is (and return `404` for
+   missing files under `/assets/…`).
+4. Every other path → serve `/app.html` (single-page app fallback; deep links such as `/issue/ACME-106` must work).
+5. Optional: a custom MCP host proxied to `https://happy-otter-123.convex.site/<path>`
    ([operations.md](operations.md#custom-mcp-address)); old domains redirected to the app.
 
 Headers: `Cache-Control: public, max-age=31536000, immutable` for `/assets/*`; `no-cache` for `/`,
 `/app.html`, `/welcome.html`, `/sw.js`, `/version.json`, `/site.webmanifest`, plus `Vary: Cookie` on `/`.
 Recommended on all responses: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
-`Referrer-Policy: strict-origin-when-cross-origin`, HSTS.
+`Content-Security-Policy: frame-ancestors 'none'`, `Referrer-Policy: strict-origin-when-cross-origin`, HSTS.
 
 The app is named `app.html` instead of `index.html` because many hosts (Vercel included) serve
 `index.html` at `/` before evaluating rewrites, which would bypass rule 1.
@@ -172,12 +179,12 @@ The app is named `app.html` instead of `index.html` because many hosts (Vercel i
    from step 1.4.
 2. You land in the app with an empty workspace. Create a team to start, or import from Linear
    ([architecture/import.md](architecture/import.md)).
-3. **"No access"** after signing in means Convex rejected the Clerk token: `CLERK_JWT_ISSUER_DOMAIN` must be
-   exactly the Clerk Frontend API URL (no trailing slash), and Clerk needs a JWT template named `convex`. After
-   changing `CLERK_JWT_ISSUER_DOMAIN`, redeploy the backend: `auth.config.ts` is evaluated when functions are pushed.
-   An **empty app** without that notice means the token is valid but not on the allowlist: check that
-   `SELFBOUND_OWNER_IDS` contains exactly `<CLERK_JWT_ISSUER_DOMAIN>|<your user id>` (same issuer spelling).
-   A change to `SELFBOUND_OWNER_IDS` takes effect right away.
+3. **"No access"** after signing in means the backend rejected your account — either Convex rejected the
+   Clerk token (`CLERK_JWT_ISSUER_DOMAIN` differs from the Clerk Frontend API URL, has a trailing slash, or
+   the Clerk JWT template named `convex` is missing; redeploy the backend after changing
+   `CLERK_JWT_ISSUER_DOMAIN` because `auth.config.ts` is evaluated when functions are pushed) or the token is
+   valid but not on the owner allowlist (`SELFBOUND_OWNER_IDS` must contain exactly
+   `<CLERK_JWT_ISSUER_DOMAIN>|<your user id>`; a change to `SELFBOUND_OWNER_IDS` takes effect right away).
 
 The UI language follows the browser (English or German) and can be changed in Settings → General.
 

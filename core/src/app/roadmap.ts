@@ -110,6 +110,7 @@ export class RoadmapController {
   #cardsTeam: string | null = null;
   #watch: { teamId: string; release: () => void; stop: () => void } | null = null;
   #timer: ReturnType<typeof setTimeout> | null = null;
+  #loadTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private app: App) {}
 
@@ -145,6 +146,8 @@ export class RoadmapController {
   }
 
   #leave() {
+    if (this.#timer) clearTimeout(this.#timer);
+    this.#timer = null;
     this.#stopWatch();
     this.exportOpen.set(false);
     if (this.ui.get().team !== null) this.ui.set(INITIAL);
@@ -161,7 +164,10 @@ export class RoadmapController {
     else this.#cards = new Map();
     this.#cardsTeam = team._id;
     // Offline or slow: after a moment show the issues with their own titles instead of placeholders.
-    setTimeout(() => this.ui.get().team === team.key && !this.ui.get().loaded && this.ui.set({ ...this.ui.get(), loaded: true }), 1500);
+    this.#loadTimer = setTimeout(() => {
+      this.#loadTimer = null;
+      if (this.ui.get().team === team.key && !this.ui.get().loaded) this.ui.set({ ...this.ui.get(), loaded: true });
+    }, 1500);
     const { slice, release } = this.app.store.watch(api.roadmap.cards, { teamId: team._id });
     const update = () => {
       const rows = slice.get();
@@ -176,6 +182,8 @@ export class RoadmapController {
   }
 
   #stopWatch() {
+    if (this.#loadTimer) clearTimeout(this.#loadTimer);
+    this.#loadTimer = null;
     if (!this.#watch) return;
     this.#watch.stop();
     this.#watch.release();

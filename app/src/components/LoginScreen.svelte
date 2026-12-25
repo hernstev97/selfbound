@@ -22,10 +22,11 @@
     <div class="login-logo"><Logo kind="lockup" height={32} /></div>
     {#if reason === 'config'}
       <h1>{t('Selfbound is not set up')}</h1>
-      <p>{t('The backend address (VITE_CONVEX_URL) or a sign-in method is missing.')} {local[0]}<code>node tooling/local.mjs</code>{local[1]}</p>
+      <p>{t('The backend address (VITE_CONVEX_URL) or a sign-in method is missing.')} {local[0]}<code>pnpm dev</code>{local[1]}</p>
     {:else if reason === 'denied'}
       <h1>{t('No access')}</h1>
       <p>{t('You are signed in, but this account has no access to Selfbound.')}</p>
+      <p style="font-size: var(--fs-small)">{t('Self-hosting? Check CLERK_JWT_ISSUER_DOMAIN, the Clerk JWT template "convex", and SELFBOUND_OWNER_IDS (<issuer>|<user id>) on your Convex deployment.')}</p>
       <button class="btn primary login-button" onclick={() => void auth.signOut()}>{t('Sign out')}</button>
     {:else if reason === 'offline'}
       <h1>{t('No connection')}</h1>

@@ -25,9 +25,15 @@ export default defineConfig(({ mode }) => {
       reportCompressedSize: false,
       rolldownOptions: {
         output: {
-          // Everything startup needs in ONE chunk (compresses better, one request).
+          // Everything startup needs in ONE chunk (compresses better, fewer requests).
           codeSplitting: {
-            groups: [{ name: 'start', test: /node_modules\/\.pnpm\/(convex|svelte)@|\/core\/src\/(?!app\/(sprints|admin|repeat|wiki|pulls|roadmap|decisions|testing)\.ts|avatar\.ts|bodyEdit\.ts|move\.ts|sprintlogic\.ts|wikiTree\.ts|roadmap\.ts|locales\/|export\/)|\/backend\/convex\/(_generated\/|shared\/(?!(?:pullRequests|embeds|export|roadmap|review|notifyEvents|links)\.ts))/, priority: 10 }],
+            groups: [
+              {
+                name: 'start',
+                test: /node_modules\/\.pnpm\/(convex|svelte)@|\/core\/src\/(?!app\/(sprints|admin|repeat|wiki|pulls|roadmap|decisions|testing)\.ts|avatar\.ts|bodyEdit\.ts|move\.ts|sprintlogic\.ts|wikiTree\.ts|roadmap\.ts|locales\/|export\/)|\/backend\/convex\/(_generated\/|shared\/(?!(?:pullRequests|embeds|export|roadmap|review|notifyEvents|links)\.ts))|\/app\/src\/(main|app-instance|slice\.svelte|Root\.svelte|pages\/ListPage\.svelte|lib\/(ui|motion|listMotion|sidebarMotion|columns|rowHtml|providerLogo|i18n|locale-ready|brand|issueDrag)\.ts|components\/(Shell|Sidebar|ListView|IssueRow|GroupRow|InboxRow|Empty|Logo|TeamLogo|Lazy|Toasts|LoginScreen|SplitView|DetailSkeleton)\.svelte)/,
+                priority: 10,
+              },
+            ],
           },
         },
       },

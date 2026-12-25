@@ -165,6 +165,8 @@
     if (e.key === 'Escape') {
       e.stopPropagation();
       close();
+    } else if (e.key !== 'Tab') {
+      e.stopPropagation();
     }
   }}
 >

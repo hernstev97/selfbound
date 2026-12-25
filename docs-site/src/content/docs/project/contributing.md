@@ -10,7 +10,7 @@ Selfbound is early and maintained by one person, so focused contributions help m
 ## Issue first, then pull request
 
 - **Bugs and ideas:** open an [issue on GitHub](https://github.com/hernstev97/selfbound/issues).
-- **Anything larger than a small fix:** open an issue before you write code, so you and the maintainer can agree on the approach first.
+- **Pull requests from outside contributors:** every pull request must reference an issue that the maintainer has labeled `accepted` (`Fixes #…`, `Closes #…` or `Part of #…`). Pull requests without an accepted issue are closed automatically.
 - **Security problems:** never in a public issue. See [Security](/project/security/).
 
 ## Run it locally
@@ -35,7 +35,7 @@ node tooling/i18n-check.mjs    # every UI string has a German entry
 pnpm e2e                       # browser tests with their own backend
 ```
 
-CI runs the types, the unit and integration tests, the browser tests and a quick performance run on every pull request. A pull request needs a green `check` job and a review from the maintainer.
+CI runs the types, the unit and integration tests, the browser tests, a branch-name check (`<type>/<issue>-<slug>`, e.g. `fix/42-focus-dialog` — no tool or user prefixes), and a quick performance run on every pull request. A pull request needs green checks and a review from the maintainer.
 
 ## Rules that matter
 

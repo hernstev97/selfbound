@@ -1,5 +1,6 @@
 // German UI strings (components), English text → German. See core/src/i18n.ts.
-import { ctx, type Dictionary } from '@selfbound/core/i18n';
+import type { Dictionary } from '@selfbound/core/i18n';
+import { ctx } from '@selfbound/core/locales/ctx';
 
 export default {
   // PerfOverlay.svelte
@@ -17,6 +18,8 @@ export default {
   Image: 'Bild',
   // Empty.svelte
   'No issues match these filters.': 'Kein Issue passt zu diesen Filtern.',
+  'Create your first team to get started.': 'Lege dein erstes Team an, um loszulegen.',
+  'No team has issues enabled yet. Create a team with issues to add issues.': 'Noch kein Team hat Issues aktiviert. Lege ein Team mit Issues an, um Issues zu erstellen.',
   'Plan sprint': 'Sprint planen',
   'This sprint has no issues yet.': 'Dieser Sprint hat noch keine Issues.',
   'Create issue': 'Issue anlegen',
@@ -26,6 +29,8 @@ export default {
   'Locally, {command} starts everything.': 'Lokal startet {command} alles.',
   'No access': 'Kein Zugriff',
   'You are signed in, but this account has no access to Selfbound.': 'Du bist angemeldet, aber dieses Konto ist für Selfbound nicht freigegeben.',
+  'Self-hosting? Check CLERK_JWT_ISSUER_DOMAIN, the Clerk JWT template "convex", and SELFBOUND_OWNER_IDS (<issuer>|<user id>) on your Convex deployment.':
+    'Selbst gehostet? Prüfe CLERK_JWT_ISSUER_DOMAIN, die Clerk-JWT-Vorlage „convex“ und SELFBOUND_OWNER_IDS (<issuer>|<user id>) in deinem Convex-Deployment.',
   'Sign out': 'Abmelden',
   'No connection': 'Keine Verbindung',
   'Selfbound needs the network to sign in. This device has no saved data yet that it could show offline.':
@@ -163,6 +168,7 @@ export default {
   close: 'schließen',
   // CreateDialog.svelte
   'Choose team': 'Team wählen',
+  'Create a team first to add issues.': 'Lege zuerst ein Team an, um Issues zu erstellen.',
   'Sub-issue of {key}': 'Sub-Issue von {key}',
   'Discard draft': 'Entwurf verwerfen',
   'Esc or Ctrl Enter saves': 'Esc oder Strg Enter speichert',

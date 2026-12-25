@@ -171,23 +171,65 @@ export function maskUrl(body: string): string {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
+const svgBody = (svg: string) => svg.replace(/^<svg[^>]*>|<\/svg>$/g, '');
+
 const PILL_BODY = {
-  estimate: '<path d="M8 2.75 13.5 12.5h-11Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 6v6.5" stroke="currentColor" stroke-width="1.3"/>',
-  sprint: '<circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.3"/><path d="M6.6 5.6v4.8L10.4 8Z" fill="currentColor"/>',
-  calendar: '<path d="M3.5 3.5h9a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1ZM2.5 6.5h11M5.5 2v2.5M10.5 2v2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
+  estimate: svgBody(ICON.estimate),
+  sprint: svgBody(ICON.sprint),
+  calendar: svgBody(ICON.calendar),
   check: '<path d="m3.5 8.5 3 3 6-7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
 };
 
+// Only icons referenced via `.mi.ui-<name>` classes in CSS/HTML need data-URL mask rules at boot.
+const UI_MASK_ICONS: readonly IconName[] = [
+  'active',
+  'backlog',
+  'board',
+  'calendar',
+  'caretDown',
+  'caretRight',
+  'check',
+  'chevronRight',
+  'close',
+  'compose',
+  'decisions',
+  'display',
+  'edit',
+  'estimate',
+  'filter',
+  'inbox',
+  'issues',
+  'label',
+  'link',
+  'list',
+  'menu',
+  'model',
+  'page',
+  'parent',
+  'plus',
+  'pr',
+  'projects',
+  'roadmap',
+  'search',
+  'settings',
+  'snooze',
+  'sprint',
+  'system',
+  'testing',
+  'trash',
+  'triage',
+  'wiki',
+];
+
 /**
- * CSS for the mask icons of list rows: `.mi.s-<status>`, `.mi.p-<priority>`,
- * `.mi.i-estimate|sprint|calendar|check`. Inserted once at startup as <style>.
+ * CSS for the mask icons of list rows, sidebar and headers: `.mi.s-<status>`, `.mi.p-<priority>`,
+ * `.mi.i-estimate|sprint|calendar|check`, and `.mi.ui-<name>`. Inserted once at startup as <style>.
  */
 export function rowIconCss(): string {
   const rules: string[] = [];
   for (const [status, body] of Object.entries(STATUS_BODY)) rules.push(`.s-${status}{color:${STATUS_COLOR[status as Status]}}.s-${status}::before{mask-image:${maskUrl(body)}}`);
   for (const [priority, body] of Object.entries(PRIORITY_BODY)) rules.push(`.p-${priority}::before{mask-image:${maskUrl(body)}}`);
   for (const [name, body] of Object.entries(PILL_BODY)) rules.push(`.i-${name}::before{mask-image:${maskUrl(body)}}`);
-  // All UI icons too (sidebar, headers, group headers): .mi.ui-<name>
-  for (const [name, svg] of Object.entries(ICON)) rules.push(`.ui-${name}::before{mask-image:${maskUrl(svg.replace(/^<svg[^>]*>|<\/svg>$/g, ''))}}`);
+  for (const name of UI_MASK_ICONS) rules.push(`.ui-${name}::before{mask-image:${maskUrl(svgBody(ICON[name]))}}`);
   return rules.join('\n');
 }

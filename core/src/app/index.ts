@@ -39,7 +39,7 @@ import type { TestingController } from './testing.ts';
 import type { WikiController } from './wiki.ts';
 import { Cues } from './cues.ts';
 import { Toasts } from './toasts.ts';
-import { budgetReached, limitsOf, limitsSummary, overBudget, priorityBudget, type PriorityLimits } from '../budget.ts';
+import { budgetReached, limitsOf, limitsSummary, overBudget, type PriorityLimits } from '../budget.ts';
 
 export interface ShellState {
   /** What the main area shows */
@@ -185,7 +185,7 @@ export class App {
     this.debug = options.debug;
     this.branchPrefix = options.branchPrefix;
     const hooks: DebugHooks | null = options.debug ? (globalThis.__selfbound ??= { saves: [] }) : null;
-    this.store = new IssueStore(options.client, { cacheName: options.cacheName, hooks });
+    this.store = new IssueStore(options.client, { cacheName: options.cacheName, hooks, onAccessDenied: () => options.auth.deny() });
     this.auth = options.auth;
     this.prefs = new Prefs();
     this.perf = new Perf(options.perf);
@@ -286,6 +286,10 @@ export class App {
         };
         wide.addEventListener('change', applyWide);
         applyWide();
+        this.#disposers.push(() => {
+          media.removeEventListener('change', apply);
+          wide.removeEventListener('change', applyWide);
+        });
       }
     }
     this.store.watchAgents();
@@ -317,6 +321,7 @@ export class App {
     if (this.#statsTimer) clearTimeout(this.#statsTimer);
     this.#decisionCountsStop?.();
     this.#decisionCountsStop = null;
+    this.detail.dispose();
     for (const d of this.#disposers) d();
     this.store.stop();
   }
@@ -601,14 +606,14 @@ export class App {
 
   #budget: { version: number; limits: PriorityLimits; labels: Map<string, { label: string; over: boolean; title: string }> } | null = null;
 
-  /** Priority limits per team as text (for team groups), recomputed only after changes. */
+  /** Priority limits per team as text (for team groups), recomputed only when priority counts or limits change. */
   budgetLabels() {
-    const version = this.store.version.get();
+    const version = this.store.budgetVersion;
     const limits = limitsOf(this.store.meta.get());
     if (this.#budget?.version !== version || this.#budget.limits !== limits) {
       const labels = new Map<string, { label: string; over: boolean; title: string }>();
       const title = limitsSummary(limits);
-      for (const [teamId, b] of priorityBudget(this.store.all())) labels.set(teamId, { label: budgetReached(b, limits), over: overBudget(b, limits), title });
+      for (const [teamId, b] of this.store.priorityCounts()) labels.set(teamId, { label: budgetReached(b, limits), over: overBudget(b, limits), title });
       this.#budget = { version, limits, labels };
     }
     return this.#budget.labels;
@@ -685,7 +690,7 @@ export class App {
     }
     // Only issues of the list get the focus; otherwise (e.g. from search) it stays where it was,
     // so after Esc the list is back with its focus.
-    if (this.list.order().includes(id)) this.list.focus(id);
+    if (this.list.hasInOrder(id)) this.list.focus(id);
     this.palette.pushRecent(id);
     this.nav.go({ name: 'issue', key: issue.key }, opts);
   }
@@ -750,7 +755,7 @@ export class App {
     if (page.name === 'view') {
       // Back from an issue that is not (or no longer) in the list: put the focus back into the list.
       const focus = this.list.focusId();
-      if (focus && !this.list.order().includes(focus)) this.list.focusEdge(false);
+      if (focus && !this.list.hasInOrder(focus)) this.list.focusEdge(false);
     }
     // Team page: the team becomes the sidebar's current team (issue pages do not change it).
     const team = page.name === 'projects' || page.name === 'wiki' || page.name === 'roadmap' || page.name === 'decisions' || page.name === 'testing' ? page.team : page.name === 'view' ? page.view.team : null;
@@ -798,7 +803,7 @@ export class App {
     if (issue) {
       if (this.detail.pageId() !== issue._id) {
         this.detail.openPage(issue._id);
-        if (this.list.order().includes(issue._id)) this.list.focus(issue._id);
+        if (this.list.hasInOrder(issue._id)) this.list.focus(issue._id);
         this.palette.pushRecent(issue._id);
         this.edit.markRead([issue._id]);
         if (typeof document !== 'undefined') document.title = this.#title(page);
@@ -971,7 +976,7 @@ export class App {
       dormantCollapsed: prefs.dormantCollapsed,
       teamSize: prefs.sidebarTeams,
     };
-    if (JSON.stringify(next) !== JSON.stringify(this.sidebar.get())) this.sidebar.set(next);
+    if (!sameSidebarState(this.sidebar.get(), next)) this.sidebar.set(next);
     this.#statsTimer ??= setTimeout(() => {
       this.#statsTimer = null;
       this.updateTeamStats();
@@ -984,6 +989,64 @@ export class App {
     const sprint = meta?.sprints.find((s) => s.state === 'active')?._id ?? null;
     const next: Record<string, TeamStats> = {};
     for (const t of meta?.teams ?? []) next[t.key] = this.store.teamCounts(t._id, sprint);
-    if (JSON.stringify(next) !== JSON.stringify(this.teamStats.get())) this.teamStats.set(next);
+    if (!sameTeamStats(this.teamStats.get(), next)) this.teamStats.set(next);
   }
+}
+
+function sameSidebarTeam(a: SidebarTeam | null, b: SidebarTeam | null) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.id === b.id &&
+    a.key === b.key &&
+    a.dormant === b.dormant &&
+    a.triage === b.triage &&
+    a.wiki === b.wiki &&
+    a.roadmap === b.roadmap &&
+    a.decisions === b.decisions &&
+    a.testing === b.testing &&
+    a.openDecisions === b.openDecisions &&
+    a.inReview === b.inReview &&
+    a.badge.key === b.badge.key &&
+    a.badge.name === b.badge.name &&
+    a.badge.hue === b.badge.hue &&
+    a.badge.logo === b.badge.logo
+  );
+}
+
+function sameSidebarState(a: SidebarState, b: SidebarState) {
+  if (
+    a.active !== b.active ||
+    a.inbox !== b.inbox ||
+    a.snoozed !== b.snoozed ||
+    a.pulls.ready !== b.pulls.ready ||
+    a.pulls.failing !== b.pulls.failing ||
+    a.triage !== b.triage ||
+    a.drafts !== b.drafts ||
+    a.sprint !== b.sprint ||
+    a.planning !== b.planning ||
+    a.teamsCollapsed !== b.teamsCollapsed ||
+    a.dormantCollapsed !== b.dormantCollapsed ||
+    a.teamSize !== b.teamSize ||
+    a.teams.length !== b.teams.length ||
+    a.dormant.length !== b.dormant.length ||
+    !sameSidebarTeam(a.current, b.current)
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.teams.length; i++) if (!sameSidebarTeam(a.teams[i]!, b.teams[i]!)) return false;
+  for (let i = 0; i < a.dormant.length; i++) if (!sameSidebarTeam(a.dormant[i]!, b.dormant[i]!)) return false;
+  return true;
+}
+
+function sameTeamStats(a: Record<string, TeamStats>, b: Record<string, TeamStats>) {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysB) {
+    const x = a[k];
+    const y = b[k];
+    if (!x || !y || x.todo !== y.todo || x.started !== y.started || x.sprintIssues !== y.sprintIssues || x.sprintDone !== y.sprintDone) return false;
+  }
+  return true;
 }

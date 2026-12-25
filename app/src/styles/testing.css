@@ -81,7 +81,8 @@
 }
 .tst-search:focus {
   outline: none;
-  border-color: var(--accent);
+  border-color: var(--focus-ring);
+  box-shadow: inset 0 0 0 1px var(--focus-ring);
 }
 .tst-search-clear {
   position: absolute;
@@ -217,7 +218,7 @@
 .tst-step-badge.complete {
   background: color-mix(in oklch, var(--status-review) 16%, transparent);
   border-color: color-mix(in oklch, var(--status-review) 36%, transparent);
-  color: var(--status-review);
+  color: var(--success-text);
 }
 
 /* Session checked history */
@@ -365,7 +366,7 @@ a.tst-meta-chip:hover {
   color: var(--accent-text);
 }
 .tst-meta-chip.pr-open {
-  color: var(--status-review);
+  color: var(--success-text);
 }
 
 .tst-title {
@@ -452,8 +453,8 @@ a.tst-meta-chip:hover {
   transition: background var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
 }
 .tst-step.done .tst-check {
-  background: var(--status-review);
-  border-color: var(--status-review);
+  background: oklch(0.5 0.14 155);
+  border-color: oklch(0.5 0.14 155);
 }
 .tst-step-text {
   flex: 1;

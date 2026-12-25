@@ -13,7 +13,8 @@ const GROUPS = {
   images: ['upload_image'],
   sprints: ['get_current_sprint'],
   knowledge: ['search_articles', 'list_articles', 'get_article', 'create_article', 'update_article'],
-  lookup: ['list_teams', 'list_projects', 'list_labels', 'list_statuses', 'list_models'],
+  decisions: ['list_decisions', 'get_decision', 'create_decision', 'update_decision', 'resolve_decision', 'reopen_decision'],
+  lookup: ['list_teams', 'update_team_features', 'list_projects', 'list_labels', 'list_statuses', 'list_models'],
   roadmap: ['get_roadmap', 'update_roadmap', 'create_project', 'update_project', 'create_label', 'update_label'],
 } as const;
 type Group = keyof typeof GROUPS;

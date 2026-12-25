@@ -6,7 +6,7 @@ GitHub Actions artifact. Scripts: `tooling/backup/`.
 
 ## Summary
 
-- **Every night at 03:30** (Europe/Berlin, set in the workflow's `schedule`) GitHub exports the whole database.
+- **Every night at 03:30** (Europe/Berlin, set in the workflow's `schedule` and editable in your fork) GitHub exports the whole database.
 - **Every backup is restored right away** into an empty local backend inside the runner. Only if all
   tables and files match is it encrypted and stored.
 - **Encrypted with age.** Only the holder of the owner's private age key can open it; not GitHub, not Convex.
@@ -31,9 +31,14 @@ documents per table and the SHA-256 of the ZIP. It holds no content and is there
 
 ## Setup
 
+> **Note for public forks:** The backup archive itself is age-encrypted, so nobody can read your issues or
+> files without your private key. However, in a **public** GitHub repository the workflow summary and
+> `manifest.json` (table names, row counts, and archive size) are visible to anyone. If you want to keep
+> even that metadata private, run the backup workflow in a private repository.
+
 1. **age key pair** (on the owner's machine):
    ```sh
-   mkdir -p ~/.config/selfbound && age-keygen -o ~/.config/selfbound/backup-age.key
+   mkdir -p ~/.config/selfbound && (umask 077; age-keygen -o ~/.config/selfbound/backup-age.key)
    ```
    The output shows a line `Public key: age1…`: that is the **public** key.
 2. Store the **private** key (the file) in two safe places, for example as a note in a password manager

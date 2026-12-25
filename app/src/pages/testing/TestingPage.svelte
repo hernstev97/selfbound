@@ -17,11 +17,12 @@
 
   const tstSlice = fromSlice(app.testing.state);
   const mobileSlice = fromSlice(app.mobile);
+  const metaSlice = fromSlice(app.store.meta);
   const s = $derived(tstSlice.current);
   const active = $derived(s.active);
   const mobile = $derived(mobileSlice.current);
   const layer = $derived(!mobile ? null : s.mobileDetail && active ? 'detail' : 'list');
-  const teamBadge = $derived(s.team ? app.store.meta.get()?.teams.find((x) => x.key === s.team) : null);
+  const teamBadge = $derived(s.team ? metaSlice.current?.teams.find((x) => x.key === s.team) : null);
   const teamLogoData = $derived(teamBadge ? app.list.teamBadge(teamBadge._id) : null);
 
   const checkedCount = $derived(s.sessionChecked.length);
@@ -30,6 +31,16 @@
 
   let reworkEl = $state<HTMLTextAreaElement>();
   let viewer = $state<{ images: ViewerImage[]; index: number } | null>(null);
+  let listEl = $state<HTMLElement | null>(null);
+  let detailEl = $state<HTMLElement | null>(null);
+  const selectedId = $derived(s.selectedId);
+
+  $effect(() => {
+    const id = selectedId;
+    if (detailEl) detailEl.scrollTop = 0;
+    if (!id || !listEl) return;
+    listEl.querySelector<HTMLElement>(`[data-issue-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
+  });
 
   $effect(() => {
     void s.reworkFocusTick;
@@ -184,7 +195,7 @@
         {/if}
       </div>
 
-      <div class="tst-queue-scroll" data-testid="testing-queue">
+      <div class="tst-queue-scroll" data-testid="testing-queue" bind:this={listEl}>
         {#if s.groups.length === 0}
           <div class="tst-empty" data-testid="testing-queue-empty">
             <div class={['tst-empty-icon', checkedCount > 0 && remainingCount === 0 && 'done']}>
@@ -233,12 +244,13 @@
                 <button
                   class={['tst-row', s.selectedId === item.id && 'active', item.skipped && 'skipped']}
                   data-testid="testing-row"
+                  data-issue-id={item.id}
                   data-issue-key={item.key}
                   data-skipped={item.skipped ? '1' : '0'}
                   onclick={() => app.testing.select(item.id, { openMobile: mobile })}
                 >
                   <div class="tst-row-top">
-                    <span class="icon mi p-{item.issue.priority}" aria-hidden="true"></span>
+                    <span class="icon mi p-priority p-{item.issue.priority}" aria-hidden="true"></span>
                     <span class="tst-row-key">{item.key}</span>
                     <span class="grow"></span>
                     <span>{relativeTime(item.issue.updatedAt)}</span>
@@ -309,7 +321,7 @@
         </div>
       {:else}
         {@const item = active.item}
-        <div class="tst-detail-scroll">
+        <div class="tst-detail-scroll" bind:this={detailEl}>
           <div class="tst-detail-inner">
             <div class="tst-head">
               <div class="tst-head-meta">
@@ -324,7 +336,7 @@
                 </a>
                 {#if item.issue.priority > 0}
                   <span class="tst-meta-chip">
-                    <span class="icon mi p-{item.issue.priority}" aria-hidden="true"></span>
+                    <span class="icon mi p-priority p-{item.issue.priority}" aria-hidden="true"></span>
                     {PRIORITY_LABEL[item.issue.priority]}
                   </span>
                 {/if}

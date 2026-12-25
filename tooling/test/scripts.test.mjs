@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import { BLANKED_ENV, productionEnv } from '../deploy-web.mjs';
+import { BLANKED_ENV, placeholderProblems, productionEnv } from '../deploy-web.mjs';
 import { DEV_AUDIENCE, DEV_ISSUER, DEV_OWNER_ID } from '../dev-auth.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -98,6 +98,39 @@ describe('deploy-web build environment', () => {
     assert.deepEqual(Object.keys(env).filter((k) => /XLR8/i.test(k)), []);
     assert.deepEqual(Object.keys(BLANKED_ENV).sort(), ['VITE_DEV_TOKEN', 'VITE_SELFBOUND_TEST', 'VITE_XLR8_TEST']);
     assert.ok(Object.values(BLANKED_ENV).every((v) => v === ''));
+  });
+
+  it('rejects unedited example placeholders before building', () => {
+    const example = {
+      convexDeployment: 'happy-otter-123',
+      appUrl: 'https://selfbound.example.com',
+      clerkPublishableKey: 'pk_live_REPLACE_ME',
+      vercelScope: 'your-vercel-team',
+      branchPrefix: 'your-github-login',
+    };
+    assert.equal(placeholderProblems(example, false).length, 5);
+    assert.equal(placeholderProblems(example, true).length, 4);
+    assert.deepEqual(
+      placeholderProblems({ convexDeployment: 'my-prod-1', appUrl: 'https://issues.acme.dev', clerkPublishableKey: 'pk_live_abc', vercelScope: 'acme', branchPrefix: '' }),
+      [],
+    );
+    // Only the actual hostname (or subdomain) of selfbound.example.com counts as the example URL.
+    assert.equal(
+      placeholderProblems({ convexDeployment: 'my-prod-1', appUrl: 'https://app.selfbound.example.com/path', clerkPublishableKey: 'pk_live_abc', vercelScope: 'acme', branchPrefix: '' }).length,
+      1,
+    );
+    assert.equal(
+      placeholderProblems({ convexDeployment: 'my-prod-1', appUrl: 'https://SELFBOUND.EXAMPLE.COM/', clerkPublishableKey: 'pk_live_abc', vercelScope: 'acme', branchPrefix: '' }).length,
+      1,
+    );
+    assert.deepEqual(
+      placeholderProblems({ convexDeployment: 'my-prod-1', appUrl: 'https://issues.acme.dev/?ref=selfbound.example.com', clerkPublishableKey: 'pk_live_abc', vercelScope: 'acme', branchPrefix: '' }),
+      [],
+    );
+    assert.deepEqual(
+      placeholderProblems({ convexDeployment: 'my-prod-1', appUrl: 'https://notselfbound.example.com', clerkPublishableKey: 'pk_live_abc', vercelScope: 'acme', branchPrefix: '' }),
+      [],
+    );
   });
 });
 

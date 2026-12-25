@@ -92,16 +92,18 @@ Served by Convex under `https://<deployment>.convex.site` (and any custom MCP ad
 | `/embed/<provider>/<id>/<slot>` | thumbnails of YouTube cards (cached copies, see below) |
 | `/logo/<id>` | team logos |
 
-## Landing page and sign-in
+## Sign-in page
 
-Visitors who are not signed in see the sign-in page at `/`. Signed in, `/` opens the app directly. Deep
-links like `/issue/ACME-106` work either way: without a session they lead to sign-in and back. Sign-in
-happens at `/sign-in` with the embedded Clerk form, not on Clerk's hosted pages.
+Visitors who are not signed in see the sign-in page at `/` (`welcome.html`, embedding the Clerk sign-in form
+directly). Signed in, `/` opens the app directly. Deep links like `/issue/ACME-106` work either way: without a
+session they lead to `/sign-in` and back. Sign-in happens with the embedded Clerk form, not on Clerk's hosted
+pages.
 
 How the static host knows "signed in": the cookie `selfbound_signed_in`. The app sets it after sign-in and
 deletes it on sign-out. It is not a secret and unlocks nothing; it only decides whether `/` serves the
-sign-in page or the app. If you see the sign-in page although you are signed in (for example on the
-first visit after a deploy), click "Sign in": Clerk recognizes the session and sends you to the app.
+sign-in page or the app. If you visit `/` without the cookie although Clerk already has an active session
+(for example on the first visit after a deploy), the sign-in page detects the session and forwards you to the
+app automatically.
 
 `deploy-web.mjs` writes `deploy/web/vercel.json` at build time: the generic rules from
 `deploy/vercel.base.json`, with redirect rules for `redirectHosts` and rewrite rules for `mcpHosts` in front.
@@ -469,7 +471,9 @@ Format, rules and what changes: [architecture/import.md](architecture/import.md)
 
 1. Once: create a Linear API key (read access is enough) and save it as `~/.config/selfbound/linear-api-key`
    (mode 600).
-2. Fetch: `node tooling/linear-import/index.ts fetch`. The snapshot lands outside the repo in
+2. Fetch: `node tooling/linear-import/index.ts fetch` (pass `--time-zone <IANA name>`, e.g.
+   `--time-zone America/New_York`, if you want cycle start/end dates normalized in a specific time zone; by
+   default the CLI uses your machine's local time zone). The snapshot lands outside the repo in
    `~/.local/share/selfbound/import/<timestamp>/`. The console shows only counts and identifiers.
 3. Import: `node tooling/linear-import/index.ts push ~/.local/share/selfbound/import/<timestamp>` (local
    backend) or with `--prod` (production, through `tooling/cloud.mjs`). The script shows target and size
@@ -647,7 +651,7 @@ Do the steps in this order. Each one can be done on a different day; the instanc
    **There is no way back after `--apply`**: the data then holds `owner` and `selfbound`, which the code before this change
    rejects. Take a backup first ([backup.md](backup.md)), and roll back only by restoring it together with the old code.
 4. **Remove the old Convex variables** once the log shows no deprecation warning for a few days (open the Convex dashboard
-   → Logs and search for `is deprecated`): `node tooling/migrate-legacy-names.mjs --remove-old` deletes the old `XLR8_*` variables
+   → Logs and search for `is deprecated`): `node tooling/migrate-legacy-names.mjs --apply --remove-old` deletes the old `XLR8_*` variables
    from Convex (the new ones stay). It does not touch anything else.
 5. **Do the manual steps** below.
 6. **Later**, a follow-up change removes the fallbacks.
@@ -732,8 +736,7 @@ change reaches you: after it, an old name is simply ignored. Decision record:
 | GitHub Recent Deliveries shows **401** | secret differs between GitHub and backend | set the secret in both again, then "Redeliver" |
 | GitHub shows **500** or a timeout | backend problem | Convex dashboard → Logs, then "Redeliver" in GitHub; duplicates have no effect |
 | A merged PR does not close the issue | identifier only in title/body without "Fixes", issue canceled/duplicate, or the PR was merged before (import or redelivery) | intended: only the first merge closes. Complete the issue by hand or add "Fixes ACME-…" to the PR body |
-| "No access" after sign-in | Convex rejects the Clerk token: `CLERK_JWT_ISSUER_DOMAIN` differs from the token's issuer, the Clerk JWT template `convex` is missing, or the backend was not redeployed after changing `CLERK_JWT_ISSUER_DOMAIN` | fix the issuer or the template; after changing `CLERK_JWT_ISSUER_DOMAIN`, redeploy (`node tooling/cloud.mjs deploy`) |
-| App stays empty after sign-in (no "No access") | your `tokenIdentifier` is not in `SELFBOUND_OWNER_IDS` (often the issuer part after a Clerk domain change): every query fails with `access_denied` | fix `SELFBOUND_OWNER_IDS`; takes effect right away |
+| "No access" after sign-in | Convex rejected the Clerk token (`CLERK_JWT_ISSUER_DOMAIN` differs from the token's issuer, the Clerk JWT template `convex` is missing, or the backend was not redeployed after changing `CLERK_JWT_ISSUER_DOMAIN`), **or** your `tokenIdentifier` is not in `SELFBOUND_OWNER_IDS` (every query fails with `access_denied`) | check `CLERK_JWT_ISSUER_DOMAIN`, the Clerk JWT template `convex`, and `SELFBOUND_OWNER_IDS` (`<issuer>\|<user id>`). After changing `CLERK_JWT_ISSUER_DOMAIN`, redeploy (`node tooling/cloud.mjs deploy`); changes to `SELFBOUND_OWNER_IDS` take effect right away |
 | `/health` does not answer | backend not running (locally: not started) | locally `pnpm dev`; in the cloud check Convex status |
 | Import fails | see [Importing from Linear](#importing-from-linear) | run `push` again |
 | App says the server rejects changes | a test switch is on (local only) | turn the test switch off |

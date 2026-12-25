@@ -55,13 +55,26 @@ export function revealSpan(el: { scrollTop: number; clientHeight: number }, top:
 /** Top of every entry (plus the end) from measured heights; `gap` sits below each entry. */
 export function buildOffsets(ids: readonly string[], measured: ReadonlyMap<string, number>, estimate: number, gap: number): Float64Array {
   const offsets = new Float64Array(ids.length + 1);
-  let y = 0;
-  for (let i = 0; i < ids.length; i++) {
+  updateOffsets(offsets, 0, ids, measured, estimate, gap);
+  return offsets;
+}
+
+/** Recompute `offsets` in place from `fromIndex` onwards after a card's measured height changes. */
+export function updateOffsets(
+  offsets: Float64Array,
+  fromIndex: number,
+  ids: readonly string[],
+  measured: ReadonlyMap<string, number>,
+  estimate: number,
+  gap: number,
+) {
+  const start = Math.max(0, Math.min(fromIndex, ids.length));
+  let y = start === 0 ? 0 : offsets[start]!;
+  for (let i = start; i < ids.length; i++) {
     offsets[i] = y;
     y += (measured.get(ids[i]) ?? estimate) + gap;
   }
   offsets[ids.length] = y;
-  return offsets;
 }
 
 /** Entry containing position `y` (the last one whose top is at or above it), clamped to the entries. */

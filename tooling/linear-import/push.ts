@@ -99,7 +99,7 @@ export function convex(backendDir: string, args: string[], prod = false): Promis
 /** Reads URL and deployment from <backend>/.env.local; local or anonymous deployments only. */
 export function targetOf(backendDir: string) {
   const file = join(backendDir, '.env.local');
-  if (!existsSync(file)) throw new Error(`${file} is missing. Is the local backend running (node tooling/local.mjs)?`);
+  if (!existsSync(file)) throw new Error(`${file} is missing. Is the local backend running (pnpm dev)?`);
   const env = readFileSync(file, 'utf8');
   const deployment = /^CONVEX_DEPLOYMENT=(.*)$/m.exec(env)?.[1]?.split('#')[0]?.trim() ?? '';
   const url = /^CONVEX_URL=(.*)$/m.exec(env)?.[1]?.trim() ?? '';

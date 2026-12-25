@@ -38,12 +38,17 @@ let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
 export function loadMarkdown(): Promise<void> {
-  loading ??= Promise.all([import('marked'), import('dompurify'), import('./markdownRender.ts')]).then(([{ Marked }, { default: DOMPurify }, setup]) => {
-    render = setup.createRender(Marked, DOMPurify, (text, lang) => highlighter?.highlightCode(text, lang) ?? null);
-    embeds = setup.driveEmbeds;
-    for (const l of listeners) l();
-    listeners.clear();
-  });
+  loading ??= Promise.all([import('marked'), import('dompurify'), import('./markdownRender.ts')])
+    .then(([{ Marked }, { default: DOMPurify }, setup]) => {
+      render = setup.createRender(Marked, DOMPurify, (text, lang) => highlighter?.highlightCode(text, lang) ?? null);
+      embeds = setup.driveEmbeds;
+      for (const l of listeners) l();
+      listeners.clear();
+    })
+    .catch((error: unknown) => {
+      loading = null;
+      throw error;
+    });
   return loading;
 }
 
@@ -79,12 +84,16 @@ export function renderMarkdown(markdown: string): string | null {
   return html;
 }
 
-export function onMarkdownReady(cb: () => void) {
-  if (render) cb();
-  else {
-    listeners.add(cb);
-    void loadMarkdown();
+export function onMarkdownReady(cb: () => void): () => void {
+  if (render) {
+    cb();
+    return () => {};
   }
+  listeners.add(cb);
+  void loadMarkdown().catch(() => {});
+  return () => {
+    listeners.delete(cb);
+  };
 }
 
 /** Insert Drive players into rendered Markdown once visible (markdownRender.ts). */

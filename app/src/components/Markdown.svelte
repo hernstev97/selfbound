@@ -14,7 +14,7 @@
   import { t } from '@selfbound/core/i18n';
   import { languageLabel } from '../lib/languages.ts';
   import { highlightReady, loadHighlight, needsHighlight } from '../lib/highlightLoad.ts';
-  import { cardEmbeds, driveEmbeds, highlightVersion, onHighlightChange, onMarkdownReady, renderMarkdown, withoutAgentDetails } from '../lib/markdown.ts';
+  import { cardEmbeds, driveEmbeds, highlightVersion, onHighlightChange, onMarkdownReady, renderMarkdown, setLinkKeys, withoutAgentDetails } from '../lib/markdown.ts';
   import LangPicker from './LangPicker.svelte';
   import type { ViewerImage } from './pr/ImageViewer.svelte';
   import { app } from '../app-instance.ts';
@@ -32,7 +32,11 @@
   let { markdown, class: cls = '', ontoggle, onlang, onimage, keep }: Props = $props();
   let ready = $state(false);
   let colors = $state(highlightVersion());
-  onMarkdownReady(() => (ready = true));
+  $effect(() => {
+    const meta = app.store.meta.get();
+    if (meta) setLinkKeys(meta.teams.flatMap((team) => [team.key, ...(team.previousKeys ?? [])]));
+    return onMarkdownReady(() => (ready = true));
+  });
   $effect(() => {
     colors = highlightVersion(); // a change between init and now
     return onHighlightChange(() => (colors = highlightVersion()));

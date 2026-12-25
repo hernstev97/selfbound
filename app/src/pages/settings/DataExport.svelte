@@ -6,6 +6,7 @@
   import { intlLocale, t, tn } from '@selfbound/core/i18n';
   import type { ExportProgress } from '@selfbound/core/export/index';
   import { app } from '../../app-instance.ts';
+  import { DOCS } from '../../lib/docs.ts';
 
   type Done = { bytes: number; issues: number; pages: number; files: number; missing: number };
   let running = $state(false);
@@ -95,7 +96,7 @@
   <div class="card-row">
     <span class="t"
       >{t('Script')}
-      <div class="sub">{t('The same ZIP can be built from a Convex export, for example from the nightly backup:')} <code>node tooling/export/index.mjs --from &lt;convex-export.zip&gt;</code>. {t('Details are in docs/backup.md.')}</div>
+      <div class="sub">{t('The same ZIP can be built from a Convex export, for example from the nightly backup:')} <code>node tooling/export/index.mjs --from &lt;convex-export.zip&gt;</code>. <a href={DOCS.export} target="_blank" rel="noopener noreferrer">{t('How to set it up')}</a></div>
     </span>
   </div>
 </div>

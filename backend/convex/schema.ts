@@ -345,6 +345,7 @@ export default defineSchema({
     .index('by_bucket', ['bucket'])
     .index('by_seq', ['seq'])
     .index('by_team_number', ['teamId', 'number'])
+    .index('by_team_status', ['teamId', 'status'])
     .index('by_status', ['status', 'updatedAt'])
     .index('by_sprint', ['sprintId'])
     .index('by_due', ['dueDate'])

@@ -3,7 +3,7 @@ import { testSwitchesEnabled, rejectWritesActive } from './lib/testSwitches';
 import { callsToday, publicAgent } from './ops/agents';
 import { storageUsage } from './ops/files';
 import { readOpsStatus } from './ops/maintenance';
-import { oauthConfig } from './lib/oauth/core';
+import { oauthBase, oauthConfig } from './lib/oauth/core';
 import { armedUntil } from './ops/oauth';
 
 // Ops page (Settings → Ops). (The shared operations live in ops/*.ts and export no Convex
@@ -40,6 +40,8 @@ export const status = ownerQuery({
       seed: await readOpsStatus(ctx, 'seed'),
       // File storage (images, logos): 1 GB on the free plan.
       storage: await storageUsage(ctx),
+      // Public HTTP base URL (SELFBOUND_PUBLIC_SITE_URL if set, else CONVEX_SITE_URL).
+      siteUrl: oauthBase(),
       // Connectors (claude.ai, ChatGPT): enabled, URL to enter in the app, armed until.
       connectors: (() => {
         const cfg = oauthConfig();

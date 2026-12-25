@@ -237,12 +237,19 @@
   }
 
   function scroller(el: HTMLDivElement) {
+    let dead = false;
+    let raf1 = 0;
+    let raf2 = 0;
     controller.registerScroller(el);
     scrollTop = el.scrollTop;
     height = el.clientHeight;
     width = el.clientWidth;
     lastWidth.set(controller, width);
-    requestAnimationFrame(() => requestAnimationFrame(() => (glide = true)));
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        if (!dead) glide = true;
+      });
+    });
     const observer = new ResizeObserver(() => {
       height = el.clientHeight;
       width = el.clientWidth;
@@ -251,10 +258,14 @@
     observer.observe(el);
     // Web font loaded: measure identifiers again.
     document.fonts?.ready.then(() => {
+      if (dead) return;
       clearKeyWidths();
       fontEpoch++;
     });
     return () => {
+      dead = true;
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
       observer.disconnect();
       glide = false;
       controller.registerScroller(null);

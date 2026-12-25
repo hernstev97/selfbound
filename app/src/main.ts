@@ -6,7 +6,6 @@ import { dropLegacyDatabases } from '@selfbound/core/legacyStorage';
 import { loadFuzzy } from '@selfbound/core/search';
 import Root from './Root.svelte';
 import { app, auth, client, convexUrl } from './app-instance.ts';
-import { loadMarkdown, markdownReady, renderMarkdown, setLinkKeys } from './lib/markdown.ts';
 import { pages, preloadPages } from './lib/pages.ts';
 import { t } from '@selfbound/core/i18n';
 
@@ -89,6 +88,15 @@ function boot() {
     void import('./lib/look/start.ts').then(({ startLook }) => startLook(app));
   }
 
+  let mdMod: typeof import('./lib/markdown.ts') | null = null;
+  const teamLinkKeys = () => app.store.meta.get()?.teams.flatMap((team) => [team.key, ...(team.previousKeys ?? [])]) ?? [];
+  const loadMd = () =>
+    import('./lib/markdown.ts').then((m) => {
+      mdMod = m;
+      m.setLinkKeys(teamLinkKeys());
+      return m.loadMarkdown();
+    });
+
   let later = false;
   function loadLater() {
     if (later) return;
@@ -98,7 +106,7 @@ function boot() {
     idle(() => {
       void loadFuzzy();
       preloadPages();
-      void loadMarkdown();
+      void loadMd();
       loadSound();
       loadPwa();
       loadLook();
@@ -110,6 +118,10 @@ function boot() {
       void dropLegacyDatabases();
     });
   }
+  // Ensure programmatic palette opens (shortcuts, tests, clicks before idle) load overlays immediately.
+  app.palette.state.subscribe(() => {
+    if (app.palette.state.get()) void pages.overlays();
+  });
   const onFirstInput = () => {
     if (consent) return;
     loadSound();
@@ -166,18 +178,18 @@ function boot() {
 
   // Identifiers like "ACME-106" in text become links, but only with the keys of real teams (and
   // the keys they had before a rename: older texts still say "OLD-12").
-  app.store.meta.subscribe(() => setLinkKeys(app.store.meta.get()?.teams.flatMap((team) => [team.key, ...(team.previousKeys ?? [])]) ?? []));
+  app.store.meta.subscribe(() => mdMod?.setLinkKeys(teamLinkKeys()));
 
   // Preloaded details (focus on a row): render the description while idle, so space and Enter show it
   // without marked/DOMPurify (the result sits in markdown.ts's cache).
   app.store.onDetail((doc) => {
     const idle = globalThis.requestIdleCallback ?? ((cb: () => void) => setTimeout(cb, 50));
     idle(() => {
-      if (!markdownReady()) return;
+      if (!mdMod?.markdownReady()) return;
       const text = doc.body.markdown;
       if (!text.trim()) return;
-      renderMarkdown(text);
-      if (text.length > 1200) renderMarkdown(text.slice(0, 1200));
+      mdMod.renderMarkdown(text);
+      if (text.length > 1200) mdMod.renderMarkdown(text.slice(0, 1200));
     });
   });
 

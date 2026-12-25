@@ -26,7 +26,8 @@
   const devices = $derived([...(config.current?.devices ?? [])].sort((a, b) => Number(b.endpoint === endpoint) - Number(a.endpoint === endpoint) || b.createdAt - a.createdAt));
   const here = $derived(devices.find((d) => d.endpoint === endpoint) ?? null);
   const on = $derived(here !== null && permission === 'granted');
-  const configured = $derived(config.current?.publicKey != null);
+  const missingSubject = $derived(config.current?.missingSubject === true);
+  const configured = $derived(config.current?.publicKey != null && !missingSubject);
   const hour = $derived(config.current?.morningHour ?? 8);
   const zone = $derived(config.current?.timeZone ?? null);
 
@@ -93,6 +94,8 @@
           {t('This browser cannot receive push notifications.')}
         {:else if config.current === undefined}
           {t('Loading …')}
+        {:else if missingSubject}
+          {t('Not ready on the server (VAPID_SUBJECT or SELFBOUND_APP_URL is missing).')} <a href={DOCS.push} target="_blank" rel="noopener noreferrer">{t('How to set it up')}</a>
         {:else if !configured}
           {t('Not set up on the server (VAPID key missing).')} <a href={DOCS.push} target="_blank" rel="noopener noreferrer">{t('How to set it up')}</a>
         {:else if permission === 'denied'}

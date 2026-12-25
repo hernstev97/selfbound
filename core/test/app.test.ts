@@ -900,3 +900,41 @@ describe('pull request next to the issue', () => {
     expect(app.targets()).toEqual([]);
   });
 });
+
+describe('keyboard modal guard', () => {
+  test('blocks shortcuts for active aria-modal dialogs, but ignores modals inside an inert fading overlay', async () => {
+    const { client, app } = await setup(3);
+    client.push('issues:bucket', { bucket: 0 }, [doc(0), doc(1), doc(2)]);
+    await flush();
+    app.nav.goView({ kind: 'all', team: null }, { group: 'none', order: 'created' });
+    await flush();
+
+    const makeKey = (key: string) => ({ key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, repeat: false, isComposing: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn() }) as unknown as KeyboardEvent;
+    const prevDoc = globalThis.document;
+    try {
+      // Active modal (not inside [inert]): shortcuts must be ignored.
+      globalThis.document = {
+        querySelectorAll: () => [{ closest: () => null }],
+      } as unknown as Document;
+      app.keys.onKeyDown(makeKey('p'));
+      expect(app.palette.state.get()).toBeNull();
+
+      // Modal inside an [inert] fading-out overlay (e.g. Svelte out:leave): shortcuts must run immediately.
+      globalThis.document = {
+        querySelectorAll: () => [{ closest: (sel: string) => (sel === '[inert]' ? {} : null) }],
+      } as unknown as Document;
+      app.keys.onKeyDown(makeKey('p'));
+      expect(app.palette.state.get()?.kind).toBe('priority');
+
+      // Typing before the lazy palette input mounts/focuses is buffered directly into the palette query.
+      app.palette.open('search');
+      app.keys.onKeyDown(makeKey('a'));
+      app.keys.onKeyDown(makeKey('b'));
+      app.keys.onKeyDown(makeKey('Backspace'));
+      app.keys.onKeyDown(makeKey('c'));
+      expect(app.palette.state.get()?.query).toBe('ac');
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  });
+});

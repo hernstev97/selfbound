@@ -143,10 +143,12 @@ async function logoRow(ctx: QueryCtx, provider: string) {
 
 /** Logo URLs of some providers (only `modelLogos` rows, which change only with the logos). */
 export async function providerLogos(ctx: QueryCtx, providers: Iterable<string>): Promise<Map<string, string>> {
+  const unique = [...new Set(providers)];
+  const rows = await Promise.all(unique.map((provider) => logoRow(ctx, provider)));
   const out = new Map<string, string>();
-  for (const provider of new Set(providers)) {
-    const row = await logoRow(ctx, provider);
-    if (row?.storageId) out.set(provider, logoUrl(row.storageId));
+  for (let i = 0; i < unique.length; i++) {
+    const row = rows[i];
+    if (row?.storageId) out.set(unique[i]!, logoUrl(row.storageId));
   }
   return out;
 }

@@ -29,8 +29,9 @@
   let weekday = $state(1);
   let monthDay = $state(1);
   let removing = $state<{ _id: string; title: string } | null>(null);
+  const eligibleTeams = $derived((meta?.teams ?? []).filter((x) => !x.dormant && x.wiki !== 'only'));
   $effect(() => {
-    if (!teamId && meta) teamId = meta.teams.find((x) => !x.dormant && x.wiki !== 'only')?._id ?? '';
+    if (!teamId && eligibleTeams.length) teamId = eligibleTeams[0]!._id;
   });
   const labels = $derived((meta?.labels ?? []).filter((l) => !l.archived && (!l.teamId || l.teamId === teamId)));
 
@@ -72,14 +73,18 @@
 
 {#if adding}
   <form class="card-list form" onsubmit={create} data-testid="recurrence-form">
-    <label class="card-row"><span class="t">{t('Team')}</span>
-      <span class="dp-select">
-        <select data-testid="recurrence-team" value={teamId} onchange={(e) => (teamId = e.currentTarget.value)}>
-          {#each meta?.teams.filter((x) => !x.dormant && x.wiki !== 'only') ?? [] as team (team._id)}<option value={team._id}>{team.name}</option>{/each}
-        </select>
-        <span class="icon">{@html ICON.chevronDown}</span>
-      </span>
-    </label>
+    {#if eligibleTeams.length === 0}
+      <div class="card-row muted">{t('No active team with issues yet. Create a team first.')}</div>
+    {:else}
+      <label class="card-row"><span class="t">{t('Team')}</span>
+        <span class="dp-select">
+          <select data-testid="recurrence-team" value={teamId} onchange={(e) => (teamId = e.currentTarget.value)}>
+            {#each eligibleTeams as team (team._id)}<option value={team._id}>{team.name}</option>{/each}
+          </select>
+          <span class="icon">{@html ICON.chevronDown}</span>
+        </span>
+      </label>
+    {/if}
     <label class="card-row"><span class="t">{t('Title')}</span><input class="input grow" data-testid="recurrence-title" bind:value={title} placeholder={t('e.g. Test-decrypt a backup')} /></label>
     <label class="card-row col"><span class="t">{t('Description')} <span class="sub">{t('optional, Markdown')}</span></span><textarea class="input" rows="2" bind:value={description}></textarea></label>
     <div class="card-row"><span class="t">{t('Priority')}</span>
@@ -108,7 +113,7 @@
         <span class="icon">{@html ICON.chevronDown}</span>
       </span>
     </div>
-    <div class="card-row end"><button class="btn ghost small" type="button" onclick={() => (adding = false)}>{t('Cancel')}</button><button class="btn primary small" type="submit" data-testid="recurrence-create">{t('Create')}</button></div>
+    <div class="card-row end"><button class="btn ghost small" type="button" onclick={() => (adding = false)}>{t('Cancel')}</button><button class="btn primary small" type="submit" data-testid="recurrence-create" disabled={!teamId || !title.trim()}>{t('Create')}</button></div>
   </form>
 {/if}
 

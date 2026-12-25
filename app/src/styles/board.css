@@ -40,14 +40,44 @@
   padding: 0 10px;
   flex: none;
   font-weight: 510;
-  cursor: pointer;
   user-select: none;
+}
+.column-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.column-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--radius);
+}
+.board-column:not(.collapsed) .column-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .board-column.collapsed .column-head {
   flex-direction: column;
   height: auto;
   padding: 10px 0;
   gap: 8px;
+}
+.board-column.collapsed .column-toggle {
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
 }
 .board-column.collapsed .column-name {
   writing-mode: vertical-rl;

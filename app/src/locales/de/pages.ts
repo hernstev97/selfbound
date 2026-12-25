@@ -1,5 +1,6 @@
 // German UI strings (pages), English text → German. See core/src/i18n.ts.
-import { ctx, type Dictionary } from '@selfbound/core/i18n';
+import type { Dictionary } from '@selfbound/core/i18n';
+import { ctx } from '@selfbound/core/locales/ctx';
 
 export default {
   // PullsPage.svelte
@@ -163,6 +164,7 @@ export default {
   'Notifications on this device': 'Benachrichtigungen auf diesem Gerät',
   'Only possible over https.': 'Nur über https möglich.',
   'This browser cannot receive push notifications.': 'Dieser Browser kann keine Push-Meldungen empfangen.',
+  'Not ready on the server (VAPID_SUBJECT or SELFBOUND_APP_URL is missing).': 'Auf dem Server noch nicht bereit (VAPID_SUBJECT oder SELFBOUND_APP_URL fehlt).',
   'Not set up on the server (VAPID key missing).': 'Auf dem Server nicht eingerichtet (VAPID-Schlüssel fehlt).',
   'Blocked in the browser. Allow notifications for this page in the site settings.': 'Im Browser blockiert. Erlaube Benachrichtigungen für diese Seite in den Website-Einstellungen.',
   On: 'An',
@@ -246,6 +248,8 @@ export default {
   'Local backend: webhooks are only shown here, never created.': 'Lokales Backend: Webhooks werden hier nur angezeigt, nie angelegt.',
   'Webhooks are only checked, not created': 'Webhooks werden nur geprüft, nicht angelegt',
   'turns this on': 'schaltet das ein',
+  'Webhooks are not created yet': 'Webhooks werden noch nicht angelegt',
+  'is missing': 'fehlt',
   'Checking …': 'Prüft …',
   'Check now': 'Jetzt prüfen',
   Repos: 'Repos',
@@ -268,6 +272,8 @@ export default {
   'Project name': 'Projektname',
   Status: 'Status',
   'No projects yet.': 'Noch keine Projekte.',
+  'No teams yet.': 'Noch keine Teams.',
+  'No teams yet. Create a team first to add projects.': 'Noch keine Teams. Lege zuerst ein Team an, um Projekte hinzuzufügen.',
   Color: 'Farbe',
   'Hue {hue}': 'Farbton {hue}',
   // settings/TeamDetail.svelte
@@ -337,6 +343,7 @@ export default {
   'Day of the month': 'Tag im Monat',
   'on day {day}': 'am {day}.',
   'No recurrences yet.': 'Noch keine Wiederholungen.',
+  'No active team with issues yet. Create a team first.': 'Noch kein aktives Team mit Issues. Lege zuerst ein Team an.',
   'next on {date}': 'nächster Termin {date}',
   paused: 'pausiert',
   Pause: 'Pausieren',
@@ -457,7 +464,6 @@ export default {
   'Automatic export': 'Automatischer Export',
   Script: 'Skript',
   'The same ZIP can be built from a Convex export, for example from the nightly backup:': 'Dieselbe ZIP lässt sich aus einem Convex-Export bauen, zum Beispiel aus dem nächtlichen Backup:',
-  'Details are in docs/backup.md.': 'Details stehen in docs/backup.md.',
   // settings/Priorities.svelte
   Priorities: 'Prioritäten',
   'No limit': 'Keine Grenze',
@@ -570,7 +576,6 @@ export default {
   // ProjectsPage.svelte
   '{team} has no projects yet. Create projects in the settings.': '{team} hat noch keine Projekte. Projekte legst du in den Einstellungen an.',
   'This team has no projects yet. Create projects in the settings.': 'Dieses Team hat noch keine Projekte. Projekte legst du in den Einstellungen an.',
-  'Go to issues': 'Zu den Issues',
   '{count} open': '{count} offen',
   '{count} done': '{count} erledigt',
   '{count} page': ['{count} Seite', '{count} Seiten'],

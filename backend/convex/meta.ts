@@ -21,7 +21,21 @@ const RECENT_CLOSED = 6;
 export const get = ownerQuery({
   args: {},
   handler: async (ctx) => {
-    const [teams, workflowStates, projects, labelGroups, labels, planning, active, closedSelfbound] = await Promise.all([
+    const [
+      teams,
+      workflowStates,
+      projects,
+      labelGroups,
+      labels,
+      planning,
+      active,
+      closedSelfbound,
+      rejectWrites,
+      owner,
+      timeZone,
+      priorityLimits,
+      models,
+    ] = await Promise.all([
       ctx.db.query('teams').take(500),
       ctx.db.query('workflowStates').take(5000),
       ctx.db.query('projects').take(2000),
@@ -36,6 +50,15 @@ export const get = ownerQuery({
         .withIndex('by_state', (q) => q.eq('state', 'active'))
         .take(10),
       recentClosedSprints(ctx, 'selfbound', RECENT_CLOSED),
+      rejectWritesActive(ctx),
+      // The owner's profile (name and picture URL; null = not set)
+      ownerProfile(ctx),
+      // Time zone for calendar days (IANA name); null = not set yet, the app then saves the browser's.
+      storedTimeZone(ctx),
+      // Open urgent/high issues per team (XLR8-91), with the defaults filled in.
+      priorityLimitsOf(ctx),
+      // The models the owner enabled (XLR8-93), with their effort and speed values. Not the catalog.
+      enabledModels(ctx),
     ]);
     // The most recently closed sprints by close time, Selfbound sprints first. Imported Linear cycles
     // only fill up while there are fewer than RECENT_CLOSED Selfbound sprints.
@@ -55,15 +78,11 @@ export const get = ownerQuery({
       labelGroups,
       labels,
       sprints: [...active, ...planning, ...closed].sort((a, b) => b.number - a.number),
-      rejectWrites: await rejectWritesActive(ctx),
-      // The owner's profile (name and picture URL; null = not set)
-      owner: await ownerProfile(ctx),
-      // Time zone for calendar days (IANA name); null = not set yet, the app then saves the browser's.
-      timeZone: await storedTimeZone(ctx),
-      // Open urgent/high issues per team (XLR8-91), with the defaults filled in.
-      priorityLimits: await priorityLimitsOf(ctx),
-      // The models the owner enabled (XLR8-93), with their effort and speed values. Not the catalog.
-      models: await enabledModels(ctx),
+      rejectWrites,
+      owner,
+      timeZone,
+      priorityLimits,
+      models,
     };
   },
 });
