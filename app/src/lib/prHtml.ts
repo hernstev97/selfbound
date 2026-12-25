@@ -16,27 +16,31 @@ export function loadPrHtml(): Promise<Purifier> {
   loading ??= import('dompurify').then(({ default: DOMPurify }) => {
     const p = DOMPurify(window);
     p.addHook('afterSanitizeAttributes', (node) => {
-      if (node.tagName === 'A') {
+      const tag = node.tagName.toUpperCase();
+      if (tag === 'A') {
         const href = node.getAttribute('href') ?? '';
         // Anchors within the text (footnotes) stay; everything else opens externally.
         if (!href.startsWith('#')) {
           node.setAttribute('target', '_blank');
           node.setAttribute('rel', 'noopener noreferrer');
+        } else {
+          node.removeAttribute('target');
         }
-      } else if (node.tagName === 'IMG') {
+      } else if (tag === 'IMG') {
         node.setAttribute('loading', 'lazy');
         node.setAttribute('referrerpolicy', 'no-referrer');
         node.removeAttribute('width');
         node.removeAttribute('height');
-      } else if (node.tagName === 'INPUT') {
+      } else if (tag === 'INPUT') {
         // Only task list checkboxes, disabled (checking happens on GitHub).
         node.setAttribute('type', 'checkbox');
         node.setAttribute('disabled', '');
-      } else if (node.tagName === 'VIDEO') {
+      } else if (tag === 'VIDEO') {
         node.setAttribute('controls', '');
         node.setAttribute('preload', 'metadata');
         node.setAttribute('playsinline', '');
         node.removeAttribute('autoplay');
+        node.removeAttribute('poster');
       }
     });
     purifier = p;
@@ -49,9 +53,10 @@ export function loadPrHtml(): Promise<Purifier> {
 export function cleanPrHtml(html: string): string | null {
   if (!purifier) return null;
   return purifier.sanitize(html, {
+    USE_PROFILES: { html: true },
     ADD_TAGS: ['video', 'source'],
-    ADD_ATTR: ['controls', 'preload', 'playsinline', 'muted', 'poster', 'target'],
-    FORBID_TAGS: ['style', 'form', 'button', 'textarea', 'select', 'iframe', 'object', 'embed'],
-    FORBID_ATTR: ['style'],
+    ADD_ATTR: ['controls', 'preload', 'playsinline', 'muted', 'target'],
+    FORBID_TAGS: ['style', 'form', 'button', 'textarea', 'select', 'iframe', 'object', 'embed', 'audio'],
+    FORBID_ATTR: ['style', 'poster'],
   });
 }

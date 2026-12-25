@@ -5,7 +5,7 @@ import { Lexer } from 'marked';
 import { setCodeLangIn } from '../src/lib/codeLang.ts';
 import { backspaceToParagraph, codeToText, setBlock } from '../src/lib/editor/commands.ts';
 import { parseMarkdown } from '../src/lib/editor/parse.ts';
-import { schema } from '../src/lib/editor/schema.ts';
+import { safeAlign, safeLinkHref, schema } from '../src/lib/editor/schema.ts';
 import { serializeMarkdown } from '../src/lib/editor/serialize.ts';
 import { alignColumn, nextCellOrRow, tableCommands, tableShape } from '../src/lib/editor/table.ts';
 import { languageFor, languageLabel } from '../src/lib/languages.ts';
@@ -141,5 +141,62 @@ describe('tables', () => {
     expect($from.parent.type.name).toBe('table_cell');
     expect($from.index($from.depth - 1)).toBe(0);
     expect($from.index($from.depth - 2)).toBe(2);
+  });
+});
+
+describe('editor link and alignment hardening', () => {
+  it('safeAlign accepts only left, center, and right', () => {
+    expect(safeAlign('left')).toBe('left');
+    expect(safeAlign(' CENTER ')).toBe('center');
+    expect(safeAlign('Right')).toBe('right');
+    expect(safeAlign('left; background-image: url(https://evil.example)')).toBeNull();
+    expect(safeAlign('justify')).toBeNull();
+    expect(safeAlign('')).toBeNull();
+    expect(safeAlign(null)).toBeNull();
+  });
+
+  it('safeLinkHref allows safe schemes, single-slash paths, and fragments only', () => {
+    expect(safeLinkHref('https://example.com/path?a=1#b')).toBe('https://example.com/path?a=1#b');
+    expect(safeLinkHref('http://example.com')).toBe('http://example.com');
+    expect(safeLinkHref('mailto:user@example.com')).toBe('mailto:user@example.com');
+    expect(safeLinkHref('/issue/SELF-1')).toBe('/issue/SELF-1');
+    expect(safeLinkHref('#section')).toBe('#section');
+    for (const bad of [
+      'javascript:alert(1)',
+      'JaVaScRiPt:alert(1)',
+      'java\tscript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'vbscript:msgbox(1)',
+      'file:///etc/passwd',
+      'vscode://file/etc/passwd',
+      '//evil.example/x',
+      '/\\evil.example/x',
+      'https:evil.example',
+      '',
+      null,
+    ]) {
+      expect(safeLinkHref(bad), String(bad)).toBeNull();
+    }
+  });
+
+  it('parseMarkdown strips unsafe link schemes while preserving safe links', () => {
+    const { doc } = parseMarkdown(
+      '[bad1](javascript:alert(1)) [bad2](data:text/html,%3Cscript%3Ealert(1)%3C/script%3E) ' +
+        '[web](https://example.com) [mail](mailto:user@example.com) [issue](/issue/SELF-1) [frag](#section)',
+    );
+    const links: { text: string; href: string }[] = [];
+    doc.descendants((node) => {
+      if (!node.isText) return;
+      const mark = node.marks.find((m) => m.type === schema.marks.link);
+      if (mark) links.push({ text: node.text ?? '', href: String(mark.attrs.href) });
+    });
+    expect(doc.textContent).toContain('bad1');
+    expect(doc.textContent).toContain('bad2');
+    expect(links).toEqual([
+      { text: 'web', href: 'https://example.com' },
+      { text: 'mail', href: 'mailto:user@example.com' },
+      { text: 'issue', href: '/issue/SELF-1' },
+      { text: 'frag', href: '#section' },
+    ]);
   });
 });

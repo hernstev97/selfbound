@@ -2,7 +2,7 @@
 // Since version 6 clerk-js ships no UI; that comes from @clerk/ui (with React). Only this page
 // loads either, and only when needed, never the app.
 
-import { markSignedIn } from './session.ts';
+import { markSignedIn, safeRedirect } from './session.ts';
 
 type Theme = 'dark' | 'light';
 
@@ -82,27 +82,42 @@ export function preloadClerk() {
   return loading;
 }
 
+/** Defense-in-depth for Clerk router callbacks: only same-origin single-slash paths (allows `/sign-in` sub-routes). */
+export function safeRouterTarget(to: string, base: string): string {
+  if (!to) return '/';
+  try {
+    const origin = new URL(base).origin;
+    const url = new URL(to, base);
+    if (origin === 'null' || url.origin !== origin || !/^\/(?![/\\])/.test(url.pathname)) return '/';
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return '/';
+  }
+}
+
 export async function mountSignIn(el: HTMLElement, opts: SignInOptions) {
   const [{ Clerk }, { ui }] = (await preloadClerk()) as [{ Clerk: new (key: string) => unknown }, { ui: unknown }];
   const clerk = new Clerk(opts.publishableKey) as ClerkLike;
+  const redirect = safeRedirect(opts.redirect, location.origin);
   // Clerk redirects (after sign-in, after SSO) pass through here: set the marker cookie first, then
   // navigate, otherwise Vercel serves the start page again under `/`.
   const go = (replace: boolean) => (to: string) => {
+    const target = safeRouterTarget(to, location.href);
     markSignedIn(!!clerk.user);
-    if (replace) location.replace(to);
-    else location.assign(to);
+    if (replace) location.replace(target);
+    else location.assign(target);
   };
-  await clerk.load({ ui, routerPush: go(false), routerReplace: go(true), signInUrl: '/sign-in', signInForceRedirectUrl: opts.redirect });
+  await clerk.load({ ui, routerPush: go(false), routerReplace: go(true), signInUrl: '/sign-in', signInForceRedirectUrl: redirect });
   clerk.addListener(({ user }) => markSignedIn(!!user));
   if (clerk.user) {
     markSignedIn(true);
-    location.replace(opts.redirect);
+    location.replace(redirect);
     return;
   }
   const mount = () =>
     clerk.mountSignIn(el, {
       routing: 'hash',
-      forceRedirectUrl: opts.redirect,
+      forceRedirectUrl: redirect,
       withSignUp: false,
       appearance: appearance(opts.theme()),
     });

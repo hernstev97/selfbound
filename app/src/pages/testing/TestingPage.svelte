@@ -417,7 +417,7 @@
                       onclick={() => openShot(i)}
                     >
                       <span class="tst-shot-frame">
-                        <img src={shot.src} alt={shot.alt || t('Screenshot')} loading="lazy" />
+                        <img src={shot.src} alt={shot.alt || t('Screenshot')} loading="lazy" referrerpolicy="no-referrer" />
                       </span>
                       <span class="tst-shot-cap">
                         <span class="tst-shot-alt">{shot.alt || t('Screenshot')}</span>
