@@ -102,7 +102,10 @@ export async function mcpSuite(backend, log) {
   const logo = await fetch(team.logoUrl);
   assert.equal(logo.status, 200);
   assert.equal(logo.headers.get('content-type'), 'image/svg+xml');
-  assert.equal(logo.headers.get('content-security-policy'), "default-src 'none'; style-src 'unsafe-inline'");
+  assert.equal(
+    logo.headers.get('content-security-policy'),
+    "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+  );
   assert.equal(logo.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(await logo.text(), svg);
   log('Logo: /logo/<id> with CSP and nosniff, URL from meta.get');

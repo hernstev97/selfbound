@@ -62,7 +62,7 @@ function normalized(value: string) {
 /** Allowed references: internal anchors (#id) and embedded PNG data. */
 function allowedReference(value: string) {
   const v = normalized(value);
-  return v.startsWith('#') || v.startsWith('data:image/png');
+  return v.startsWith('#') || v.startsWith('data:image/png;') || v.startsWith('data:image/png,');
 }
 
 /**
@@ -117,18 +117,57 @@ const ATTRIBUTE_PREFIXES = new Set(['xlink', 'xml']);
 
 const localName = (name: string) => name.slice(name.lastIndexOf(':') + 1).toLowerCase();
 
+/**
+ * Linear O(N) check for CSS `url(...)` references in normalized text: every `url(` must close
+ * cleanly with `)` and contain only an internal fragment (`#id`). Rejects unclosed `url(`
+ * immediately without regex backtracking.
+ */
+function hasDisallowedUrl(flat: string): boolean {
+  let pos = 0;
+  while (true) {
+    const start = flat.indexOf('url(', pos);
+    if (start < 0) return false;
+    const end = flat.indexOf(')', start + 4);
+    if (end < 0) return true;
+    let arg = flat.slice(start + 4, end);
+    if (arg.length >= 2 && ((arg.startsWith('"') && arg.endsWith('"')) || (arg.startsWith("'") && arg.endsWith("'")))) {
+      arg = arg.slice(1, -1);
+    }
+    if (!arg.startsWith('#') || arg.length < 2 || /["'()/*:\\,;{}]/.test(arg)) return true;
+    pos = end + 1;
+  }
+}
+
 /** Checks CSS (a <style> element or style attribute) for external loads and script schemes. */
 function checkCss(css: string): string | null {
-  const text = decodeEntities(css).replace(/<!\[CDATA\[|\]\]>/g, '');
+  const text = decodeEntities(css);
   if (text.includes('\\')) return 'SVG with CSS escape sequences is not allowed.';
   const flat = normalized(text);
   if (flat.includes('@import')) return 'SVG with @import is not allowed.';
+  if (flat.includes('image-set(')) return 'SVG with external references (image-set()) is not allowed.';
   if (/javascript:|vbscript:|expression\(|behavior:|-moz-binding/.test(flat)) return 'SVG with script references in CSS is not allowed.';
-  for (const match of text.matchAll(/url\(\s*(["']?)(.*?)\1\s*\)/gis)) {
-    if (!allowedReference(match[2])) return 'SVG with external references (url()) is not allowed.';
-  }
-  if (flat.replace(/url\(\s*["']?#[^)]*\)/g, '').includes('url(')) return 'SVG with external references (url()) is not allowed.';
+  if (hasDisallowedUrl(flat)) return 'SVG with external references (url()) is not allowed.';
   return null;
+}
+
+/**
+ * Checks the body of a <style> element. In XML (`image/svg+xml`), raw `<` inside <style>
+ * opens real child elements (<script>, <meta>, <foreignObject>, …). Allow only plain CSS text
+ * without `<` or `]]>`, or a single well-formed `<![CDATA[…]]>` wrapper with optional
+ * whitespace around it and no nested `]]>` or `<`.
+ */
+function checkStyleBody(body: string): string | null {
+  const trimmed = body.trim();
+  let css = body;
+  if (trimmed.startsWith('<![CDATA[')) {
+    const end = trimmed.indexOf(']]>', 9);
+    if (end < 0 || end !== trimmed.length - 3) return 'SVG with malformed CDATA in <style> is not allowed.';
+    css = trimmed.slice(9, end);
+    if (css.includes('<')) return 'SVG with markup inside <style> is not allowed.';
+  } else if (body.includes('<') || body.includes(']]>')) {
+    return 'SVG with markup inside <style> is not allowed.';
+  }
+  return checkCss(css);
 }
 
 /** Checks one attribute (name and value) of an allowed element. */
@@ -148,12 +187,13 @@ function checkAttribute(element: string, rawName: string, value: string): string
     return null;
   }
   if (flat.includes('data:')) return 'SVG with embedded data outside <image> is not allowed.';
-  if (local === 'style' || flat.includes('url(')) return checkCss(value);
+  if (local === 'style' || flat.includes('url(') || flat.includes('image-set(')) return checkCss(value);
   return null;
 }
 
 const TAG = /<([A-Za-z_][\w.:-]*)((?:\s+[^\s=/>"']+(?:\s*=\s*(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>/y;
 const ATTRIBUTE = /\s+([^\s=/>"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/y;
+const STYLE_CLOSE = /<\/\s*([A-Za-z_][\w.-]*:)?style\s*>/gi;
 
 /**
  * Checks an SVG against an allowlist of elements and attributes. Namespace prefixes are stripped
@@ -217,11 +257,12 @@ export function checkSvgText(raw: string, opts: { square?: boolean } = {}): stri
     if (!selfClosing) {
       open.push(rawName);
       if (name === 'style') {
-        const close = raw.slice(i).search(/<\/\s*([A-Za-z_][\w.-]*:)?style\s*>/i);
-        if (close < 0) return 'The SVG is not well-formed.';
-        const reason = checkCss(raw.slice(i, i + close));
+        STYLE_CLOSE.lastIndex = i;
+        const close = STYLE_CLOSE.exec(raw);
+        if (!close) return 'The SVG is not well-formed.';
+        const reason = checkStyleBody(raw.slice(i, close.index));
         if (reason) return reason;
-        i += close;
+        i = close.index;
       }
     }
   }

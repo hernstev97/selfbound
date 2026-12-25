@@ -201,7 +201,7 @@ http.route({
       status: 200,
       headers: {
         'Content-Type': check.contentType,
-        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
         'X-Content-Type-Options': 'nosniff',
         // A storageId always points to the same file (new logo = new id).
         'Cache-Control': 'public, max-age=31536000, immutable',
