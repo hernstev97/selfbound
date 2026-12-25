@@ -42,9 +42,14 @@ export function languageOf(info: string | undefined): string | null {
 let core: Promise<HighlighterCore> | null = null;
 let highlighter: HighlighterCore | null = null;
 let current: { set: SyntaxSet; dark: string; light: string } | null = null;
+let themeSlot = 0;
 const grammars = new Map<string, Promise<void>>();
 const loaded = new Set<string>();
 const listeners = new Set<() => void>();
+
+/** Bounded LRU cache of highlighted code HTML, keyed by theme revision, grammar and code. */
+const CODE_CACHE_SIZE = 256;
+const codeCache = new Map<string, string>();
 
 /** Called after the theme changed. */
 export function onChange(listener: () => void): () => void {
@@ -63,18 +68,22 @@ async function init(): Promise<HighlighterCore> {
   // Theme (or mode, colors) changed in the settings: load the new set and let everyone color again.
   look.syntax.subscribe(() => {
     const set = look.syntax.get();
-    if (set && set.rev !== current?.set.rev) void useThemes(hl, set).then(changed);
+    if (set && useThemes(hl, set)) changed();
   });
   return hl;
 }
 
-async function useThemes(hl: HighlighterCore, set: SyntaxSet) {
-  if (current?.set.rev === set.rev) return;
-  // Shiki keeps themes by name; a new set gets new names.
-  const dark = `${set.dark.theme.name}#${set.rev}d`;
-  const light = `${set.light.theme.name}#${set.rev}l`;
-  await hl.loadTheme({ ...set.dark.theme, name: dark } as ThemeRegistrationRaw, { ...set.light.theme, name: light } as ThemeRegistrationRaw);
-  if (!current || current.set.rev < set.rev) current = { set, dark, light };
+function useThemes(hl: HighlighterCore, set: SyntaxSet): boolean {
+  if (current && current.set.rev >= set.rev) return false;
+  // Reuse two alternating slot names per mode so Shiki's internal theme map stays bounded to 4
+  // entries while consecutive revisions always switch names (Shiki skips unchanged theme names).
+  themeSlot ^= 1;
+  const dark = `selfbound-dark-${themeSlot}`;
+  const light = `selfbound-light-${themeSlot}`;
+  hl.loadThemeSync({ ...set.dark.theme, name: dark } as ThemeRegistrationRaw, { ...set.light.theme, name: light } as ThemeRegistrationRaw);
+  current = { set, dark, light };
+  codeCache.clear();
+  return true;
 }
 
 /**
@@ -87,7 +96,7 @@ export async function prepare(names: Iterable<string>): Promise<void> {
     throw error;
   });
   const [hl, { look }] = await Promise.all([core, import('./look/index.ts')]);
-  await useThemes(hl, await look.syntaxThemes());
+  useThemes(hl, await look.syntaxThemes());
   const wanted = [...new Set(names)].filter((name) => name in GRAMMARS);
   await Promise.all(
     wanted.map((name) => {
@@ -137,21 +146,39 @@ function styleOf(token: ThemedTokenWithVariants): { cls: string; style: string }
   return { cls: `tk${d.classes}${l.classes}`, style };
 }
 
-function tokenize(code: string, info: string | undefined, max: number): ThemedTokenWithVariants[][] | null {
-  const name = languageOf(info);
-  if (!name || !highlighter || !current || !loaded.has(name) || code.length > max) return null;
+/** Number of theme entries registered in Shiki (bounded by the alternating slot pair). */
+export const loadedThemeCount = () => highlighter?.getLoadedThemes().length ?? 0;
+
+function tokenizeGrammar(code: string, name: string): ThemedTokenWithVariants[][] | null {
   try {
-    return highlighter.codeToTokensWithThemes(code, { lang: name, themes: { dark: current.dark, light: current.light } });
+    return highlighter!.codeToTokensWithThemes(code, { lang: name, themes: { dark: current!.dark, light: current!.light } });
   } catch {
     return null;
   }
 }
 
+function tokenize(code: string, info: string | undefined, max: number): ThemedTokenWithVariants[][] | null {
+  const name = languageOf(info);
+  if (!name || !highlighter || !current || !loaded.has(name) || code.length > max) return null;
+  return tokenizeGrammar(code, name);
+}
+
 /** Highlighted HTML (spans with `tk` classes and color variables, text escaped), or null while not ready or without a known language. */
 export function highlightCode(code: string, info: string | undefined): string | null {
-  const lines = tokenize(code.replace(/\n$/, ''), info, MAX_CODE);
+  const name = languageOf(info);
+  if (!name || !highlighter || !current || !loaded.has(name)) return null;
+  const trimmed = code.replace(/\n$/, '');
+  if (trimmed.length > MAX_CODE) return null;
+  const key = `${current.set.rev}:${name}:${trimmed}`;
+  const cached = codeCache.get(key);
+  if (cached !== undefined) {
+    codeCache.delete(key);
+    codeCache.set(key, cached);
+    return cached;
+  }
+  const lines = tokenizeGrammar(trimmed, name);
   if (!lines) return null;
-  return lines
+  const html = lines
     .map((line) =>
       line
         .map((token) => {
@@ -162,6 +189,9 @@ export function highlightCode(code: string, info: string | undefined): string | 
         .join(''),
     )
     .join('\n');
+  if (codeCache.size >= CODE_CACHE_SIZE) codeCache.delete(codeCache.keys().next().value!);
+  codeCache.set(key, html);
+  return html;
 }
 
 export interface CodeRange {

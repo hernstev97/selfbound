@@ -11,8 +11,11 @@
     const onDown = (e: PointerEvent) => {
       if (!node.contains(e.target as Node)) open = false;
     };
-    setTimeout(() => window.addEventListener('pointerdown', onDown));
-    return () => window.removeEventListener('pointerdown', onDown);
+    const timer = setTimeout(() => window.addEventListener('pointerdown', onDown));
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointerdown', onDown);
+    };
   }
 </script>
 

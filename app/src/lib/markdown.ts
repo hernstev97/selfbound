@@ -5,7 +5,7 @@
 // The setup (rules, code blocks, images, Drive videos) lives in markdownRender.ts and loads with it.
 
 let highlighter: typeof import('./highlight.ts') | null = null;
-const highlightListeners = new Set<() => void>();
+const highlightListeners = new Set<(loaded?: readonly string[]) => void>();
 let version = 0;
 
 /** Highlighted HTML for code in a known language, or null while it is not ready. */
@@ -15,7 +15,7 @@ export const highlightedCode = (code: string, info: string) => highlighter?.high
 export const highlightVersion = () => version;
 
 /** Called after highlighting became available or changed (a new version). Returns the unsubscribe function. */
-export function onHighlightChange(listener: () => void) {
+export function onHighlightChange(listener: (loaded?: readonly string[]) => void) {
   highlightListeners.add(listener);
   return () => void highlightListeners.delete(listener);
 }
@@ -25,21 +25,41 @@ export function setHighlighter(module: typeof import('./highlight.ts')) {
   highlighter = module;
 }
 
-/** For highlightLoad.ts: grammars or theme changed. Rendered HTML is stale, everyone renders again. */
-export function highlightChanged() {
+/**
+ * For highlightLoad.ts: grammars or theme changed. Evicts only cached documents whose code blocks
+ * could change, keeping code-free documents (and unrelated grammars) cached.
+ */
+export function highlightChanged(loaded?: readonly string[]) {
+  if (loaded && loaded.length === 0) return;
   version++;
-  cache.clear();
-  for (const listener of [...highlightListeners]) listener();
+  if (loaded) {
+    const loadedSet = new Set(loaded);
+    for (const [key, entry] of cache) {
+      if (!entry.langs) continue;
+      if (!highlighter || entry.langs.some((lang) => loadedSet.has(highlighter!.languageOf(lang) ?? ''))) {
+        cache.delete(key);
+      }
+    }
+  } else {
+    for (const [key, entry] of cache) {
+      if (entry.langs) cache.delete(key);
+    }
+  }
+  for (const listener of [...highlightListeners]) listener(loaded);
 }
 
 let render: ((markdown: string, teamKeys: ReadonlySet<string>) => string) | null = null;
 let embeds: ((root: HTMLElement) => (() => void) | undefined) | null = null;
 let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
+let activeLangs: Set<string> | null = null;
 
 export function loadMarkdown(): Promise<void> {
   loading ??= Promise.all([import('marked'), import('dompurify'), import('./markdownRender.ts')]).then(([{ Marked }, { default: DOMPurify }, setup]) => {
-    render = setup.createRender(Marked, DOMPurify, (text, lang) => highlighter?.highlightCode(text, lang) ?? null);
+    render = setup.createRender(Marked, DOMPurify, (text, lang) => {
+      if (lang) activeLangs?.add(lang);
+      return highlighter?.highlightCode(text, lang) ?? null;
+    });
     embeds = setup.driveEmbeds;
     for (const l of listeners) l();
     listeners.clear();
@@ -51,9 +71,15 @@ export function markdownReady() {
   return render !== null;
 }
 
+interface CacheEntry {
+  html: string;
+  /** Info strings of highlighted code blocks in the document, or null when code-free. */
+  langs: readonly string[] | null;
+}
+
 // Remember recently rendered texts: peek and detail show the same description, and switching between
 // list and issue often reopens the same one (marked + DOMPurify cost ~2 ms per text).
-const cache = new Map<string, string>();
+const cache = new Map<string, CacheEntry>();
 const CACHE_SIZE = 64;
 
 /** Team keys: bare identifiers with these keys ("ACME-106") become links. */
@@ -68,15 +94,23 @@ export function setLinkKeys(keys: readonly string[]) {
 /** Sanitized HTML, or null while the library is loading. */
 export function renderMarkdown(markdown: string): string | null {
   if (!render) return null;
-  let html = cache.get(markdown);
-  if (html !== undefined) {
+  let entry = cache.get(markdown);
+  if (entry !== undefined) {
     cache.delete(markdown);
   } else {
-    html = render(markdown, teamKeys);
+    const langs = new Set<string>();
+    activeLangs = langs;
+    let html: string;
+    try {
+      html = render(markdown, teamKeys);
+    } finally {
+      activeLangs = null;
+    }
+    entry = { html, langs: langs.size > 0 ? [...langs] : null };
     if (cache.size >= CACHE_SIZE) cache.delete(cache.keys().next().value!);
   }
-  cache.set(markdown, html);
-  return html;
+  cache.set(markdown, entry);
+  return entry.html;
 }
 
 export function onMarkdownReady(cb: () => void) {

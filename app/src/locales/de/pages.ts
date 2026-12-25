@@ -787,6 +787,7 @@ export default {
   'Planned until {date}': 'Geplant bis {date}',
   'End of the period: {date}': 'Ende des Zeitraums: {date}',
   'Completed {date}': 'Abgeschlossen am {date}',
+  '{count} completed on {date}': '{count} abgeschlossen am {date}',
   'No issues': 'Keine Issues',
   // roadmap/ExportDialog.svelte
   'Export as image': 'Als Bild exportieren',

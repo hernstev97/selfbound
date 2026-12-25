@@ -70,6 +70,17 @@
   /** End of a bar: the last completion when everything is done, else today. */
   const barEnd = (start: number, end: number | null) => Math.max(start + 1, (end ?? today) + 1);
 
+  /** Collapse same-day completions into one dot so bulk closes do not stack overlapping nodes. */
+  function completionDots(completions: readonly { day: number }[]): { day: number; count: number }[] {
+    const out: { day: number; count: number }[] = [];
+    for (const c of completions) {
+      const last = out[out.length - 1];
+      if (last && last.day === c.day) last.count++;
+      else out.push({ day: c.day, count: 1 });
+    }
+    return out;
+  }
+
   function openIssue(id: IssueId, e: MouseEvent) {
     if (e.metaKey || e.ctrlKey || e.button !== 0) return;
     e.preventDefault();
@@ -153,8 +164,13 @@
                 <span class="pg-plan" style:left="{x(from)}px" style:width="{Math.max(2, (row.target + 1 - from) * perDay)}px" title={t('Planned until {date}', { date: dayText(row.target) })}></span>
               {/if}
               {#if row.target !== null}<span class="pg-target" style:left="{x(row.target + 1)}px" title={t('End of the period: {date}', { date: dayText(row.target) })}></span>{/if}
-              {#each row.completions as c (c.id)}
-                <span class="pg-dot" style:left="{x(c.day + 0.5)}px" title={t('Completed {date}', { date: dayText(c.day) })}></span>
+              {#each completionDots(row.completions) as dot (dot.day)}
+                <span
+                  class="pg-dot"
+                  data-count={dot.count > 1 ? dot.count : undefined}
+                  style:left="{x(dot.day + 0.5)}px"
+                  title={dot.count === 1 ? t('Completed {date}', { date: dayText(dot.day) }) : t('{count} completed on {date}', { count: dot.count, date: dayText(dot.day) })}
+                ></span>
               {/each}
             </div>
           </div>

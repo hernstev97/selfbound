@@ -1,4 +1,6 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
+import { RoadmapController } from '../src/app/roadmap.ts';
+import { Slice } from '../src/observable.ts';
 import {
   computeAxis,
   computeProgress,
@@ -12,6 +14,7 @@ import {
   type PublicCard,
   type RoadmapInput,
 } from '../src/roadmap.ts';
+import type { App } from '../src/app/index.ts';
 import type { Issue, IssueDoc, Meta } from '../src/types.ts';
 import { doc, meta as baseMeta } from './helpers.ts';
 
@@ -166,5 +169,91 @@ describe('image export: public issues only', () => {
     // The secret boss was finished on 2026-09-01: that day appears nowhere.
     expect(text).not.toContain(String(dayOf(at('2026-09-01'))));
     expect(DAY).toBeGreaterThan(0);
+  });
+
+  test('progress grouped by categories respects unchecked projects (no totals or dates leak)', () => {
+    // Only p1 is chosen; p2's public issue ("Second circle" in category c2, started 2026-10-01) must not appear.
+    const onlyP1 = exportProgress(input, { projects: ['p1'], includeEmpty: false, showGoals: false }, 'categories', 'None');
+    expect(onlyP1).toEqual([
+      expect.objectContaining({ name: 'Figuren', done: 1, total: 1, start: dayOf(at('2026-07-02')), end: dayOf(at('2026-08-15')), completions: [dayOf(at('2026-08-15'))] }),
+    ]);
+    // Only p2 is chosen; p1's public issue (category c1, done 2026-08-15) must not appear.
+    const onlyP2 = exportProgress(input, { projects: ['p2'], includeEmpty: false, showGoals: false }, 'categories', 'None');
+    expect(onlyP2).toEqual([
+      expect.objectContaining({ name: 'Kreise', done: 0, total: 1, start: dayOf(at('2026-10-01')), end: null, completions: [] }),
+    ]);
+    // No projects chosen: empty category list.
+    expect(exportProgress(input, { projects: [], includeEmpty: true, showGoals: false }, 'categories', 'None')).toEqual([]);
+  });
+
+  test('an issue with multiple category labels is placed in the lowest-order category', () => {
+    const multi = issue(20, { title: 'Both cats', projectId: 'p1', labelIds: ['c2', 'c1'], status: 'todo', public: true });
+    const view = computeRelease({ ...input, issues: [multi] }, NO_FILTERS, 'None');
+    // c1 (order 0) comes before c2 (order 1), regardless of the order inside issue.labelIds.
+    expect(view.columns[0]!.groups.map((g) => g.key)).toEqual(['c1']);
+  });
+});
+
+describe('RoadmapController active-tab recompute & zoom fast path', () => {
+  function createController() {
+    const allSpy = vi.fn(() => issues);
+    const fakeApp = {
+      store: {
+        meta: new Slice(meta),
+        all: allSpy,
+        get: () => undefined,
+        watch: () => ({ slice: new Slice([]), release: () => {} }),
+      },
+      nav: { page: new Slice({ name: 'roadmap', team: 'ACME', tab: 'release' }), go: () => {} },
+      wide: new Slice(true),
+      mobile: new Slice(false),
+      detail: { beside: new Slice(null), besideShown: () => false, showBeside: () => {} },
+      cues: { emit: () => {} },
+      openIssue: () => {},
+    } as unknown as App;
+    return { ctrl: new RoadmapController(fakeApp), allSpy };
+  }
+
+  test('computes only the active tab and populates filter metadata on the progress tab', () => {
+    const { ctrl } = createController();
+    ctrl.onPage({ name: 'roadmap', team: 'ACME', tab: 'release' });
+    expect(ctrl.release.get()).not.toBeNull();
+    expect(ctrl.progress.get()).toBeNull();
+
+    ctrl.onPage({ name: 'roadmap', team: 'ACME', tab: 'progress' });
+    expect(ctrl.release.get()).toBeNull();
+    const prog = ctrl.progress.get();
+    expect(prog).not.toBeNull();
+    expect(prog!.categories.map((c) => c.name)).toEqual(['Figuren', 'Kreise', 'No category']);
+    expect(prog!.grouped).toBe(true);
+    expect(prog!.filtered).toBe(0);
+
+    ctrl.togglePublicOnly();
+    expect(ctrl.progress.get()!.filtered).toBe(2);
+    expect(ctrl.release.get()).toBeNull();
+  });
+
+  test('setZoom and zoomBy only recompute the axis without re-scanning issues', () => {
+    const { ctrl, allSpy } = createController();
+    ctrl.onPage({ name: 'roadmap', team: 'ACME', tab: 'progress' });
+    const initial = ctrl.progress.get()!;
+    allSpy.mockClear();
+
+    ctrl.setZoom('year');
+    const afterYear = ctrl.progress.get()!;
+    expect(allSpy).not.toHaveBeenCalled();
+    expect(afterYear.rows).toBe(initial.rows);
+    expect(afterYear.axis.end - afterYear.axis.start).toBeGreaterThanOrEqual(366);
+
+    ctrl.zoomBy(-1);
+    const afterHalf = ctrl.progress.get()!;
+    expect(allSpy).not.toHaveBeenCalled();
+    expect(afterHalf.rows).toBe(initial.rows);
+    expect(ctrl.ui.get().zoom).toBe('half');
+
+    // No-op when zoom is unchanged.
+    const beforeSame = ctrl.progress.get();
+    ctrl.setZoom('half');
+    expect(ctrl.progress.get()).toBe(beforeSame);
   });
 });

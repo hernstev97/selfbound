@@ -8,6 +8,8 @@ import { languageFor } from './languages.ts';
 type Highlighter = typeof import('./highlight.ts');
 let highlighter: Highlighter | null = null;
 let loading: Promise<Highlighter> | null = null;
+/** Grammars already announced via highlightChanged (avoids redundant cache invalidations). */
+const announced = new Set<string>();
 
 const FENCE = /^(?:[ \t]*(?:>|[-*+]|\d+[.)]))*[ \t]*(?:`{3,}|~{3,})[ \t]*([^\s`]+)/gm;
 
@@ -36,11 +38,12 @@ export const loadHighlight = (markdown: string) => loadGrammars(fenceGrammars(ma
 
 /** Loads the highlighter, the theme and these grammars (names from `languageFor`). */
 export async function loadGrammars(names: readonly string[]): Promise<void> {
+  if (names.length === 0) return;
   loading ??= import('./highlight.ts').then(
     (module) => {
       highlighter = module;
       setHighlighter(module);
-      module.onChange(highlightChanged);
+      module.onChange(() => highlightChanged());
       return module;
     },
     (error) => {
@@ -52,6 +55,14 @@ export async function loadGrammars(names: readonly string[]): Promise<void> {
   try {
     await module.prepare(names);
   } finally {
-    highlightChanged(); // also if one grammar failed: the others are ready now
+    const loaded: string[] = [];
+    for (const name of names) {
+      if (module.isReady(name) && !announced.has(name)) {
+        announced.add(name);
+        loaded.push(name);
+      }
+    }
+    // Notify only when at least one new grammar actually became ready (also on partial failures).
+    if (loaded.length > 0) highlightChanged(loaded);
   }
 }
