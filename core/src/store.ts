@@ -457,7 +457,6 @@ export class IssueStore {
       if (issue.priority === 1) b.urgent += sign;
       else b.high += sign;
       if (b.urgent === 0 && b.high === 0) this.#priorityCounts.delete(issue.teamId);
-      this.#budgetVersion++;
     }
     if (issue.projectId && type !== 'canceled') {
       let p = this.#projectCounts.get(issue.projectId);
@@ -699,12 +698,17 @@ export class IssueStore {
       const current = this.issues.get(id);
       if (!current) continue;
       const issue = this.#enrich(current);
-      this.#count(current, -1);
-      this.#count(issue, 1);
+      this.#replaceCount(current, issue);
       this.issues.set(id, issue);
       this.#changed.add(id);
     }
     this.#scheduleFlush();
+  }
+
+  #replaceCount(before: Issue | undefined, after: Issue | undefined) {
+    this.#count(before, -1);
+    this.#count(after, 1);
+    if (budgetSlot(before) !== budgetSlot(after)) this.#budgetVersion++;
   }
 
   #ingest(bucket: number, docs: IssueDoc[], fromServer: boolean) {
@@ -716,8 +720,7 @@ export class IssueStore {
       if (current && sameIssue(current, doc)) continue;
       const issue = this.#enrich(doc);
       if (current && current.key !== issue.key) this.#byKey.delete(current.key.toLowerCase());
-      this.#count(current, -1);
-      this.#count(issue, 1);
+      this.#replaceCount(current, issue);
       this.issues.set(doc._id, issue);
       this.#byKey.set(issue.key.toLowerCase(), doc._id);
       this.#changed.add(doc._id);
@@ -727,7 +730,7 @@ export class IssueStore {
         if (!next.has(id)) {
           const gone = this.issues.get(id);
           if (gone) this.#byKey.delete(gone.key.toLowerCase());
-          this.#count(gone, -1);
+          this.#replaceCount(gone, undefined);
           this.issues.delete(id);
           this.#changed.add(id);
         }
@@ -1446,6 +1449,15 @@ export function rankBetweenLocal(lo?: string, hi?: string): string {
 /** Name of a Convex function (for subscription keys). */
 function getName(fn: unknown): string {
   return String((fn as Record<symbol, unknown>)[Symbol.for('functionName')] ?? fn);
+}
+
+/** Open Urgent/High bucket key for priority-limit version tracking (empty if the issue doesn't count). */
+function budgetSlot(issue: Issue | undefined): string {
+  if (!issue || issue.deletedAt !== undefined) return '';
+  if (issue.priority !== 1 && issue.priority !== 2) return '';
+  const type = TYPE_OF_STATUS[issue.status];
+  if (type === 'completed' || type === 'canceled') return '';
+  return `${issue.teamId}:${issue.priority}`;
 }
 
 export type { CommentDoc };

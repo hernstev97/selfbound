@@ -53,6 +53,11 @@ export class KeyController {
         const index = palette.kind === 'status' ? Number(combo) - 1 : palette.items.findIndex((i) => i.id === `p:${combo}`);
         if (index >= 0 && index < palette.items.length) return consume(e, () => app.palette.choose(index));
       }
+      // Buffer typing while the palette input is not mounted/focused yet (lazy overlays chunk loading).
+      if (!isEditable(e.target)) {
+        if (combo === 'backspace' && palette.query.length > 0) return consume(e, () => app.palette.setQuery(palette.query.slice(0, -1)));
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) return consume(e, () => app.palette.setQuery(palette.query + e.key));
+      }
       return;
     }
 

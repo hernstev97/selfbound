@@ -33,9 +33,10 @@
   let viewer = $state<{ images: ViewerImage[]; index: number } | null>(null);
   let listEl = $state<HTMLElement | null>(null);
   let detailEl = $state<HTMLElement | null>(null);
+  const selectedId = $derived(s.selectedId);
 
   $effect(() => {
-    const id = s.selectedId;
+    const id = selectedId;
     if (detailEl) detailEl.scrollTop = 0;
     if (!id || !listEl) return;
     listEl.querySelector<HTMLElement>(`[data-issue-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });

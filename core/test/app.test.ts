@@ -925,6 +925,14 @@ describe('keyboard modal guard', () => {
       } as unknown as Document;
       app.keys.onKeyDown(makeKey('p'));
       expect(app.palette.state.get()?.kind).toBe('priority');
+
+      // Typing before the lazy palette input mounts/focuses is buffered directly into the palette query.
+      app.palette.open('search');
+      app.keys.onKeyDown(makeKey('a'));
+      app.keys.onKeyDown(makeKey('b'));
+      app.keys.onKeyDown(makeKey('Backspace'));
+      app.keys.onKeyDown(makeKey('c'));
+      expect(app.palette.state.get()?.query).toBe('ac');
     } finally {
       globalThis.document = prevDoc;
     }
