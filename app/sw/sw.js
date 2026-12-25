@@ -57,9 +57,27 @@ function isApp(href) {
   return path !== '/sign-in' && path !== '/welcome';
 }
 
+/**
+ * Same-origin URL for notification clicks; invalid, cross-origin, or protocol-relative targets fall back to `/`.
+ * @param {unknown} raw
+ * @param {string} origin
+ * @returns {URL}
+ */
+function safeNotificationUrl(raw, origin) {
+  const fallback = new URL('/', origin);
+  if (typeof raw !== 'string' || !raw) return fallback;
+  try {
+    const url = new URL(raw, origin);
+    if (url.origin !== origin || !/^\/(?![/\\])/.test(url.pathname)) return fallback;
+    return url;
+  } catch {
+    return fallback;
+  }
+}
+
 sw.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = new URL(event.notification.data?.url || '/', sw.location.origin);
+  const url = safeNotificationUrl(event.notification.data?.url, sw.location.origin);
   event.waitUntil(
     (async () => {
       // Prefer an open app window: the app navigates there itself (without reloading).

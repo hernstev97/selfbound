@@ -131,10 +131,11 @@ export function createRender(
   });
   // Colors of highlighted code: tokens carry them as custom properties (style is forbidden otherwise).
   DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
-    if (data.attrName === 'style' && node.tagName === 'SPAN' && node.classList.contains('tk') && TOKEN_STYLE.test(data.attrValue)) data.forceKeepAttr = true;
+    if (data.attrName === 'style' && node.tagName.toUpperCase() === 'SPAN' && node.classList.contains('tk') && TOKEN_STYLE.test(data.attrValue)) data.forceKeepAttr = true;
   });
   DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-    if (node.tagName === 'A') {
+    const tag = node.tagName.toUpperCase();
+    if (tag === 'A') {
       // Links into the app (wiki page, issue): clicks stay in the app (Markdown.svelte), shown as a chip.
       const inApp = node.classList.contains('md-img') ? null : appPath(node.getAttribute('href') ?? '');
       if (inApp) {
@@ -147,7 +148,7 @@ export function createRender(
       node.setAttribute('target', '_blank');
       node.setAttribute('rel', 'noopener noreferrer');
     }
-    if (node.tagName === 'IMG') {
+    if (tag === 'IMG') {
       // Placeholder while uploading (upload.ts): a note instead of a broken image.
       if (node.getAttribute('src')?.startsWith('#upload-')) {
         const note = node.ownerDocument.createElement('span');
@@ -163,7 +164,7 @@ export function createRender(
     }
     // Task lists ("- [ ] task"): checkboxes, disabled at first (Markdown.svelte enables them where
     // they may be checked). Any other input is removed.
-    if (node.tagName === 'INPUT') {
+    if (tag === 'INPUT') {
       if (node.getAttribute('type') !== 'checkbox') {
         node.parentNode?.removeChild(node);
         return;
@@ -174,7 +175,8 @@ export function createRender(
     }
   });
   const options = {
-    FORBID_TAGS: ['style', 'form', 'button', 'iframe', 'object', 'embed', 'select', 'textarea'],
+    USE_PROFILES: { html: true },
+    FORBID_TAGS: ['style', 'form', 'button', 'iframe', 'object', 'embed', 'select', 'textarea', 'audio', 'video', 'source'],
     FORBID_ATTR: ['style'],
   };
   return (markdown: string, teamKeys?: ReadonlySet<string>) => {

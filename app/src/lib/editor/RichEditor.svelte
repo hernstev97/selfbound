@@ -30,7 +30,7 @@
   import { mentionInfo } from '../mentions.ts';
   import type { EditorMentions } from './mentions.ts';
   import { t } from '@selfbound/core/i18n';
-  import { schema } from './schema.ts';
+  import { safeLinkHref, schema } from './schema.ts';
   import { serializeMarkdown } from './serialize.ts';
   import { alignColumn, canDeleteColumn, canDeleteRow, columnAlign, isInTable, tableCommands, type Align } from './table.ts';
   import { nodeViews } from './views.ts';
@@ -405,13 +405,21 @@
     const { from, to } = link;
     const type = schema.marks.link;
     const tr = view.state.tr;
-    const url = href.trim();
-    if (!url) tr.removeMark(from, to, type);
-    else if (from === to) {
-      tr.insert(from, schema.text(url, [type.create({ href: url })]));
-      tr.setSelection(TextSelection.create(tr.doc, from + url.length));
+    const raw = href.trim();
+    if (!raw) {
+      tr.removeMark(from, to, type);
     } else {
-      tr.removeMark(from, to, type).addMark(from, to, type.create({ href: url }));
+      const url = safeLinkHref(raw);
+      if (!url) {
+        closeLink();
+        return;
+      }
+      if (from === to) {
+        tr.insert(from, schema.text(url, [type.create({ href: url })]));
+        tr.setSelection(TextSelection.create(tr.doc, from + url.length));
+      } else {
+        tr.removeMark(from, to, type).addMark(from, to, type.create({ href: url }));
+      }
     }
     view.dispatch(tr);
     closeLink();
@@ -594,8 +602,9 @@
           }
           // URL pasted over selected text: becomes a link
           const { from, to } = v.state.selection;
-          if (from < to && /^https?:\/\/\S+$/.test(text.trim()) && !v.state.selection.$from.parent.type.spec.code) {
-            v.dispatch(v.state.tr.addMark(from, to, schema.marks.link.create({ href: text.trim() })));
+          const pasted = safeLinkHref(text.trim());
+          if (from < to && pasted && /^https?:\/\/\S+$/i.test(pasted) && !v.state.selection.$from.parent.type.spec.code) {
+            v.dispatch(v.state.tr.addMark(from, to, schema.marks.link.create({ href: pasted })));
             return true;
           }
           return false;
@@ -626,7 +635,12 @@
           // Ctrl/Cmd + click opens a link
           const a = (event.target as HTMLElement).closest('a');
           if (!a || !(event.ctrlKey || event.metaKey)) return false;
-          window.open(a.href, '_blank', 'noopener,noreferrer');
+          const href = safeLinkHref(a.getAttribute('href'));
+          if (!href) {
+            event.preventDefault();
+            return true;
+          }
+          window.open(href, '_blank', 'noopener,noreferrer');
           return true;
         },
         handleDOMEvents: {

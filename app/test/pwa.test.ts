@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { deviceName } from '../src/lib/pwa/push.ts';
 import { issueFromShare, readShare, shareRequestId } from '../src/lib/pwa/share.ts';
 
@@ -77,5 +77,62 @@ describe('manifest', () => {
     const manifest = JSON.parse(readFileSync(new URL('../public/site.webmanifest', import.meta.url), 'utf8'));
     expect(manifest).toMatchObject({ id: '/', start_url: '/', scope: '/', display: 'standalone', share_target: { action: '/share', method: 'GET' } });
     expect(manifest.icons.some((i: { purpose?: string }) => i.purpose === 'maskable')).toBe(true);
+  });
+});
+
+describe('service worker notificationclick', () => {
+  const origin = 'https://selfbound.example.com';
+  const swSource = readFileSync(new URL('../sw/sw.js', import.meta.url), 'utf8');
+
+  async function click(url: unknown, openAppWindow = false) {
+    const listeners = new Map<string, (event: unknown) => void>();
+    const opened: string[] = [];
+    const posted: unknown[] = [];
+    const mockSelf = {
+      location: { origin },
+      skipWaiting: vi.fn(),
+      addEventListener: (type: string, fn: (event: unknown) => void) => listeners.set(type, fn),
+      clients: {
+        matchAll: async () =>
+          openAppWindow
+            ? [{ url: `${origin}/inbox`, focus: vi.fn(), postMessage: (msg: unknown) => posted.push(msg) }]
+            : [],
+        openWindow: async (href: string) => {
+          opened.push(href);
+        },
+      },
+      registration: { showNotification: vi.fn() },
+    };
+    new Function('self', swSource)(mockSelf);
+    let pending: Promise<unknown> | undefined;
+    const handler = listeners.get('notificationclick')!;
+    handler({
+      notification: { close: vi.fn(), data: { url } },
+      waitUntil: (p: Promise<unknown>) => {
+        pending = p;
+      },
+    });
+    await pending;
+    return { opened, posted };
+  }
+
+  it('opens same-origin paths normally', async () => {
+    expect((await click('/issue/SELF-42?tab=comments')).opened).toEqual([`${origin}/issue/SELF-42?tab=comments`]);
+    expect((await click(`${origin}/inbox`)).opened).toEqual([`${origin}/inbox`]);
+    expect((await click('/issue/SELF-42?x=1', true)).posted).toEqual([{ type: 'selfbound-open', url: '/issue/SELF-42?x=1' }]);
+  });
+
+  it('falls back to / for cross-origin, protocol-relative, or invalid notification URLs', async () => {
+    for (const bad of [
+      'https://evil.example/phish',
+      '//evil.example/phish',
+      '/.//evil.example/phish',
+      '/a/..//evil.example/phish',
+      'javascript:alert(1)',
+      'http://[',
+    ]) {
+      expect((await click(bad)).opened, String(bad)).toEqual([`${origin}/`]);
+      expect((await click(bad, true)).posted, String(bad)).toEqual([{ type: 'selfbound-open', url: '/' }]);
+    }
   });
 });

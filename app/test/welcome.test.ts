@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { LEGACY_SIGNED_IN_COOKIE as CORE_LEGACY, SIGNED_IN_COOKIE as CORE_COOKIE, signInPath } from '@selfbound/core';
 import { LEGACY_SIGNED_IN_COOKIE, markSignedIn, safeRedirect, SIGNED_IN_COOKIE } from '../src/welcome/session.ts';
+import { safeRouterTarget } from '../src/welcome/signin.ts';
 import { signedOutGuard } from '../vite.plugins.ts';
 
 const origin = 'https://selfbound.example.com';
@@ -17,15 +18,39 @@ describe('safeRedirect', () => {
     expect(safeRedirect('/oauth/consent?request=abc#x', origin)).toBe('/oauth/consent?request=abc#x');
     expect(safeRedirect('https://selfbound.example.com/team/ACME/backlog', origin)).toBe('/team/ACME/backlog');
   });
-  it('allows no other origin', () => {
+  it('allows no other origin or normalized protocol-relative path', () => {
     expect(safeRedirect('https://evil.example/issue/1', origin)).toBe('/');
     expect(safeRedirect('//evil.example/x', origin)).toBe('/');
+    expect(safeRedirect('/.//evil.example/x', origin)).toBe('/');
+    expect(safeRedirect('/a/..//evil.example/x', origin)).toBe('/');
+    expect(safeRedirect('/./\\evil.example/x', origin)).toBe('/');
+    expect(safeRedirect('https://selfbound.example.com//evil.example/x', origin)).toBe('/');
+    expect(safeRedirect('/\\evil.example/x', origin)).toBe('/');
     expect(safeRedirect('javascript:alert(1)', origin)).toBe('/');
   });
   it('does not lead back to sign-in', () => {
     expect(safeRedirect('/sign-in', origin)).toBe('/');
     expect(safeRedirect('/sign-in/?redirect_url=/sign-in', origin)).toBe('/');
     expect(safeRedirect('/welcome.html', origin)).toBe('/');
+  });
+});
+
+describe('safeRouterTarget', () => {
+  const base = `${origin}/sign-in`;
+  it('allows same-origin app and sign-in sub-routes', () => {
+    expect(safeRouterTarget('/issue/SELF-1?x=1#c', base)).toBe('/issue/SELF-1?x=1#c');
+    expect(safeRouterTarget('/sign-in#/factor-one', base)).toBe('/sign-in#/factor-one');
+    expect(safeRouterTarget('#/sso-callback', base)).toBe('/sign-in#/sso-callback');
+    expect(safeRouterTarget(`${origin}/inbox`, base)).toBe('/inbox');
+  });
+  it('rejects cross-origin and protocol-relative targets', () => {
+    expect(safeRouterTarget('https://evil.example/x', base)).toBe('/');
+    expect(safeRouterTarget('//evil.example/x', base)).toBe('/');
+    expect(safeRouterTarget('/.//evil.example/x', base)).toBe('/');
+    expect(safeRouterTarget('/a/..//evil.example/x', base)).toBe('/');
+    expect(safeRouterTarget('/./\\evil.example/x', base)).toBe('/');
+    expect(safeRouterTarget(`${origin}//evil.example/x`, base)).toBe('/');
+    expect(safeRouterTarget('javascript:alert(1)', base)).toBe('/');
   });
 });
 

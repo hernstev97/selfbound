@@ -8,11 +8,41 @@ import { Schema, type DOMOutputSpec, type MarkSpec, type NodeSpec } from 'prosem
 import { tableNodes } from 'prosemirror-tables';
 import { CALLOUT_KINDS } from '../blocks/callout.ts';
 
+const ALIGNS = new Set(['left', 'center', 'right']);
+const SAFE_LINK_SCHEMES = new Set(['http:', 'https:', 'mailto:']);
+
+/** Strictly normalize table cell alignment so untrusted HTML cannot inject inline CSS. */
+export function safeAlign(value: unknown): 'left' | 'center' | 'right' | null {
+  if (typeof value !== 'string') return null;
+  const v = value.trim().toLowerCase();
+  return ALIGNS.has(v) ? (v as 'left' | 'center' | 'right') : null;
+}
+
+/**
+ * Only safe link targets: `http:`, `https:`, `mailto:`, single-slash paths (`/…`), and `#` fragments.
+ * Rejects `javascript:`, `data:`, protocol-relative `//…`, control characters, and custom schemes.
+ */
+export function safeLinkHref(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const href = raw.trim();
+  if (!href || /[\u0000-\u001f\u007f]/.test(href)) return null;
+  if (/^\/(?![/\\])/.test(href) || href.startsWith('#')) return href;
+  try {
+    const url = new URL(href);
+    if (!SAFE_LINK_SCHEMES.has(url.protocol)) return null;
+    if (url.protocol !== 'mailto:' && !/^https?:\/\//i.test(href)) return null;
+    return href;
+  } catch {
+    return null;
+  }
+}
+
 const align = {
   default: null,
-  getFromDOM: (dom: HTMLElement) => dom.style.textAlign || dom.getAttribute('align') || null,
+  getFromDOM: (dom: HTMLElement) => safeAlign(dom.style.textAlign) ?? safeAlign(dom.getAttribute('align')),
   setDOMAttr: (value: unknown, attrs: Record<string, unknown>) => {
-    if (value) attrs.style = `text-align: ${String(value)}`;
+    const clean = safeAlign(value);
+    if (clean) attrs.style = `text-align: ${clean}`;
   },
 };
 
@@ -159,8 +189,20 @@ const marks: Record<string, MarkSpec> = {
   link: {
     attrs: { href: {}, title: { default: null }, auto: { default: null } },
     inclusive: false,
-    parseDOM: [{ tag: 'a[href]', getAttrs: (dom: HTMLElement) => ({ href: dom.getAttribute('href'), title: dom.getAttribute('title') }) }],
-    toDOM: (mark) => ['a', { href: mark.attrs.href, title: mark.attrs.title, rel: 'noopener noreferrer nofollow', target: '_blank' }, 0],
+    parseDOM: [
+      {
+        tag: 'a[href]',
+        getAttrs: (dom: HTMLElement) => {
+          const href = safeLinkHref(dom.getAttribute('href'));
+          return href ? { href, title: dom.getAttribute('title') } : false;
+        },
+      },
+    ],
+    toDOM: (mark) => {
+      const href = safeLinkHref(typeof mark.attrs.href === 'string' ? mark.attrs.href : null);
+      if (!href) return ['span', 0];
+      return ['a', { href, title: mark.attrs.title, rel: 'noopener noreferrer nofollow', target: '_blank' }, 0];
+    },
   },
   em: {
     attrs: { markup: { default: '*' } },
