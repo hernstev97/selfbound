@@ -71,6 +71,14 @@ export class SliceFamily<K, T> {
     }
   }
 
+  /** Run a callback for every observed slice and drop unobserved ones. */
+  forEachObserved(fn: (key: K, slice: Slice<T>) => void) {
+    for (const [key, slice] of this.#slices) {
+      if (!slice.observed) this.#slices.delete(key);
+      else fn(key, slice);
+    }
+  }
+
   /** Drop slices without subscribers (e.g. after scrolling). */
   prune() {
     for (const [key, slice] of this.#slices) if (!slice.observed) this.#slices.delete(key);

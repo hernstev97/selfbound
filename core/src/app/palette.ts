@@ -1055,13 +1055,15 @@ export class PaletteController {
   }
 
   #issueItem(issue: Issue, prefix = 'i'): MenuItem {
-    const state = workflowsOf(this.app.store.meta.get()).of(issue);
-    return { id: `${prefix}:${issue._id}`, label: issue.title, detail: issue.key, icon: statusIcon(state.status, state.color), team: this.app.list.teamBadge(issue.teamId), preview: issue._id };
+    // Resolve latest issue from store so status/priority edits show up even when search index was reused.
+    const fresh = this.app.store.get(issue._id) ?? issue;
+    const state = workflowsOf(this.app.store.meta.get()).of(fresh);
+    return { id: `${prefix}:${fresh._id}`, label: fresh.title, detail: fresh.key, icon: statusIcon(state.status, state.color), team: this.app.list.teamBadge(fresh.teamId), preview: fresh._id };
   }
 
   #issueItems(kind: PaletteKind, query: string): MenuItem[] {
     const store = this.app.store;
-    this.#search.prepare(store.version.get(), store.all(), store.renamedKeys());
+    this.#search.prepare(store.searchVersion.get(), () => store.all(), store.renamedKeys(), (key) => store.byKey(key));
     // Pickers leave out the issue they act on; search and the command menu find every issue (also the focused one).
     const exclude = new Set(this.#target.kind === 'issues' && kind !== 'search' && kind !== 'command' ? this.#target.ids : []);
     const hits = query ? this.#search.search(query, MAX_ITEMS) : kind === 'search' ? this.recent() : this.recent().filter((i) => !exclude.has(i._id));
