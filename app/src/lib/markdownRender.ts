@@ -184,6 +184,7 @@ export function createRender(
     // Bare identifiers only if the text can contain one (otherwise keep the fast path).
     if (!teamKeys?.size || !/[A-Z][A-Z0-9]{1,5}-[1-9]/.test(markdown)) return DOMPurify.sanitize(html, options);
     const fragment = DOMPurify.sanitize(html, { ...options, RETURN_DOM_FRAGMENT: true });
+    if (!fragment) return '';
     linkIdentifiers(fragment, teamKeys);
     const box = fragment.ownerDocument.createElement('div');
     box.append(fragment);
