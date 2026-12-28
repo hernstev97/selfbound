@@ -16,17 +16,17 @@
     "test:integration": "node test/integration/run.mjs"
   },
   "dependencies": {
-    "convex": "1.51.1",
-    "convex-helpers": "0.1.138",
+    "convex": "1.52.0",
+    "convex-helpers": "0.1.140",
     "fractional-indexing": "4.0.0"
   },
   "devDependencies": {
     "@edge-runtime/vm": "5.0.0",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@types/node": "^26.6.5",
     "convex-test": "0.0.76",
     "graphql": "17.1.0",
-    "jose": "6.3.0",
+    "jose": "6.3.1",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }
